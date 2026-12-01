@@ -43,6 +43,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const state = reactive(initialState())
   let sessionGeneration = 0
   let loadGeneration = 0
+  let providerCatalogGeneration = 0
   const sessionScope = computed(() => JSON.stringify([
     authStore.isAuthenticated,
     authStore.user?.id,
@@ -54,6 +55,7 @@ export const useSettingsStore = defineStore('settings', () => {
   function $reset() {
     sessionGeneration += 1
     loadGeneration += 1
+    providerCatalogGeneration += 1
     Object.assign(state, initialState())
   }
 
@@ -81,6 +83,7 @@ export const useSettingsStore = defineStore('settings', () => {
     const includeAdmin = options.includeAdmin === true && authStore.isAuthenticated && authStore.isAdmin
     const session = sessionGeneration
     const request = ++loadGeneration
+    const providerRequest = ++providerCatalogGeneration
     const isCurrent = () => session === sessionGeneration && request === loadGeneration
     state.loading = true
     state.loadErrorCount = 0
@@ -108,18 +111,23 @@ export const useSettingsStore = defineStore('settings', () => {
         includeAdmin ? settingsApi.listAuditEvents() : Promise.resolve(undefined),
       ])
       if (!isCurrent()) return
-      state.loadErrorCount = results.filter((result) => result.status === 'rejected').length
+      state.loadErrorCount = results.filter((result, index) => result.status === 'rejected'
+        && (index !== 2 || providerRequest === providerCatalogGeneration)).length
       const keys = ['workspace', 'members', 'modelProviders', 'dataSources', 'apiExtensions', 'billing', 'environmentVariables', 'integrations', 'telegramIntegration', 'auditEvents'] as const
       results.forEach((result, index) => {
         // 失败的区块必须置空，避免旧成功快照掩盖当前失败。
         const value = result.status === 'fulfilled' ? result.value : undefined
         const key = keys[index]!
+        // 保存回执之后，不让保存之前发出的目录快照覆盖新目录；其他设置照常加载。
+        if (key === 'modelProviders' && providerRequest !== providerCatalogGeneration) return
         if (value !== undefined) Object.assign(state, { [key]: value })
         else Object.assign(state, { [key]: initialState()[key] })
       })
-      state.providerCatalogState = includeAdmin
-        ? results[2]!.status === 'fulfilled' ? 'ready' : 'error'
-        : 'idle'
+      if (providerRequest === providerCatalogGeneration) {
+        state.providerCatalogState = includeAdmin
+          ? results[2]!.status === 'fulfilled' ? 'ready' : 'error'
+          : 'idle'
+      }
     } finally {
       if (isCurrent()) state.loading = false
     }
@@ -166,9 +174,24 @@ export const useSettingsStore = defineStore('settings', () => {
       defaultModel: payload.defaultModel,
     })
     assertCurrent()
+    const providerRequest = ++providerCatalogGeneration
     const index = state.modelProviders.findIndex((item) => item.providerKey === provider.providerKey)
     if (index >= 0) state.modelProviders[index] = provider
     else state.modelProviders.push(provider)
+    // 启用兼容预设可能同时改变其他预设的状态；单条写回执不能代表整份目录。
+    state.providerCatalogState = 'loading'
+    try {
+      const providers = await settingsApi.listModelProviders({ includeConfig: true })
+      assertCurrent()
+      if (providerRequest === providerCatalogGeneration) {
+        state.modelProviders = providers
+        state.providerCatalogState = 'ready'
+      }
+    } catch {
+      assertCurrent()
+      // 写入已经确认。只把未能读回的目录标为未知，不误报保存失败或重发写入。
+      if (providerRequest === providerCatalogGeneration) state.providerCatalogState = 'error'
+    }
     return provider
   }
 

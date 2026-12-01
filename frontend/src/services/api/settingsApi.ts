@@ -346,10 +346,8 @@ export const settingsApi = {
       baseUrl: payload.baseUrl,
       defaultModel: payload.defaultModel,
     } satisfies ProviderConfigUpdatePayload)
-    // 配置写回执已确认保存；运行目录只是展示补充，失败不能把保存误报为失败。
-    const runtimeProviders = await modelApi.refreshSnapshot().then((snapshot) => snapshot.providers).catch(() => [] as ModelProvider[])
-    const runtimeByProviderKey = new Map(runtimeProviders.map((provider) => [providerKeyFromRuntime(provider), provider]))
-    return mapModelProvider(updated, runtimeByProviderKey.get(providerKey))
+    // 只返回已确认的写回执；调用方随后统一读取整份目录及运行展示补充。
+    return mapModelProvider(updated)
   },
   async listDataSources() {
     return apiClient.get<DataSourceProvider[]>('/settings/data-sources', { source: 'auth' })

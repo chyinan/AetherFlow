@@ -2,7 +2,7 @@
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { RouterView, createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { axiosInstance } from '@/api/client/apiClient'
@@ -44,6 +44,9 @@ let routeDefault: string | undefined
 let configResult: 'ok' | 'unavailable' | 'empty' | 'unconfigured'
 let runtimeResult: 'ok' | 'unavailable' | 'empty'
 let saveRejected: boolean
+let activeRouter: ReturnType<typeof createRouter>
+let providerSaveGate: Promise<void> | undefined
+let configCatalogGate: Promise<ProviderConfigEntry[]> | undefined
 const catalogReads = { config: 0, runtime: 0 }
 const saveRequest = vi.fn<(payload: ProviderConfigUpdatePayload) => void>()
 
@@ -57,7 +60,7 @@ function unavailable(config: InternalAxiosRequestConfig) {
   return new AxiosError(data.message, AxiosError.ERR_BAD_RESPONSE, config, undefined, response)
 }
 
-async function mountProviderSettings() {
+async function mountProviderSettings({ routed = false } = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore()
@@ -65,11 +68,12 @@ async function mountProviderSettings() {
   auth.user = { id: 'fixture', name: '合成用户', role: 'owner', roles: ['owner'], rawRoles: ['ADMIN'], workspace: 'fixture' }
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/settings', component: SettingsPage }],
+    routes: [{ path: '/settings', component: SettingsPage }, { path: '/outside', component: { template: '<p>其他页面</p>' } }],
   })
   await router.push('/settings?tab=provider')
   await router.isReady()
-  wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n, router] } })
+  activeRouter = router
+  wrapper = mount(routed ? RouterView : SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n, router] } })
   await flushPromises()
   return useSettingsStore()
 }
@@ -91,10 +95,20 @@ beforeEach(() => {
   configResult = 'ok'
   runtimeResult = 'ok'
   saveRejected = false
+  providerSaveGate = undefined
+  configCatalogGate = undefined
   catalogReads.config = 0
   catalogReads.runtime = 0
   saveRequest.mockClear()
   axiosInstance.defaults.adapter = async (request) => {
+    if (request.method === 'put' && request.url === '/ai/provider/config/openrouter') {
+      const payload = JSON.parse(request.data) as ProviderConfigUpdatePayload
+      saveRequest(payload)
+      if (providerSaveGate) await providerSaveGate
+      // Python 的活动兼容预设切换到 OpenRouter 后，OpenAI 的这两项随之变为 false。
+      preset = { ...preset, enabled: false, configured: false }
+      return reply(request, { ...openRouterConfig, defaultModel: payload.defaultModel ?? activeRouteModel })
+    }
     if (request.method === 'put' && request.url === '/ai/provider/config/openai') {
       const payload = JSON.parse(request.data) as ProviderConfigUpdatePayload
       saveRequest(payload)
@@ -113,6 +127,11 @@ beforeEach(() => {
     switch (request.url) {
       case '/ai/provider/config':
         catalogReads.config += 1
+        if (configCatalogGate) {
+          const pending = configCatalogGate
+          configCatalogGate = undefined
+          return reply(request, { providers: await pending })
+        }
         if (configResult === 'unavailable') throw unavailable(request)
         return reply(request, {
           providers: configResult === 'empty' ? [] : [preset, configResult === 'unconfigured'
@@ -330,5 +349,69 @@ describe('模型配置保存与运行目录读取隔离', () => {
     expect(wrapper!.find('[data-testid="provider-config-dialog"]').exists()).toBe(false)
     expect(saveRequest).toHaveBeenCalledTimes(2)
     expect(saveRequest).toHaveBeenLastCalledWith(expect.objectContaining({ defaultModel: 'retry-this-draft' }))
+  })
+})
+
+describe('切换兼容预设后重新确认整份目录', () => {
+  it('启用 OpenRouter 后重开 OpenAI，不保留旧启用值，也不因只改模型而再次启用', async () => {
+    preset = { ...preset, configured: true, enabled: true }
+    const store = await mountProviderSettings()
+    expect(store.modelProviders.find(provider => provider.providerKey === 'openai')?.enabled).toBe(true)
+    const other = await openProvider('openrouter')
+    await other.get('form').trigger('submit'); await flushPromises()
+    expect(wrapper!.find('[data-testid="provider-config-dialog"]').exists()).toBe(false)
+    expect(store.modelProviders.find(provider => provider.providerKey === 'openai')?.enabled).toBe(false)
+    const dialog = await openProvider()
+    expect(dialog.get<HTMLInputElement>('input[type="checkbox"]').element.checked).toBe(false)
+    await modelInput(dialog).setValue('openai-edited-without-enabling')
+    await dialog.get('form').trigger('submit'); await flushPromises()
+    expect(saveRequest).toHaveBeenCalledTimes(2)
+    expect(saveRequest).toHaveBeenLastCalledWith(expect.objectContaining({
+      enabled: false, defaultModel: 'openai-edited-without-enabling',
+    }))
+  })
+
+  it('写回执确认后目录不可用，只提示目录待确认，重试不重新写配置', async () => {
+    preset = { ...preset, configured: true, enabled: true }
+    await mountProviderSettings()
+    const dialog = await openProvider('openrouter')
+    configResult = 'unavailable'
+    await dialog.get('form').trigger('submit'); await flushPromises()
+    await vi.waitFor(() => expect(wrapper!.find('[data-testid="provider-config-dialog"]').exists()).toBe(false), { timeout: 3000 })
+    expect(wrapper!.find('[data-testid="provider-catalog-error"]').exists()).toBe(true)
+    expect(wrapper!.find('[data-provider-config]').exists()).toBe(false)
+    expect(saveRequest).toHaveBeenCalledTimes(1)
+    configResult = 'ok'
+    await wrapper!.get('[data-action="retry-provider-catalog"]').trigger('click'); await flushPromises()
+    expect(wrapper!.find('[data-testid="provider-catalog-error"]').exists()).toBe(false)
+    const reopened = await openProvider()
+    expect(reopened.get<HTMLInputElement>('input[type="checkbox"]').element.checked).toBe(false)
+    expect(saveRequest).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('提供方保存中离页重入的目录顺序', () => {
+  it('保存前的旧目录晚到，不覆盖保存后确认的目录，重新打开时启用值正确', async () => {
+    preset = { ...preset, configured: true, enabled: true }
+    await mountProviderSettings({ routed: true })
+    let saveDone!: () => void
+    providerSaveGate = new Promise<void>(resolve => { saveDone = resolve })
+    const dialog = await openProvider('openrouter')
+    await dialog.get('form').trigger('submit')
+    await activeRouter.push('/outside'); await flushPromises()
+    const before = [{ ...preset }, openRouterConfig]
+    let oldReadDone!: (value: ProviderConfigEntry[]) => void
+    configCatalogGate = new Promise<ProviderConfigEntry[]>(resolve => { oldReadDone = resolve })
+    await activeRouter.push('/settings?tab=provider'); await flushPromises()
+    const store = useSettingsStore()
+    expect(store.loading).toBe(true)
+    saveDone(); await flushPromises()
+    expect(store.modelProviders.find(provider => provider.providerKey === 'openai')?.enabled).toBe(false)
+    oldReadDone(before); await flushPromises()
+    expect(store.loading).toBe(false)
+    expect(store.modelProviders.find(provider => provider.providerKey === 'openai')?.enabled).toBe(false)
+    const reopened = await openProvider()
+    expect(reopened.get<HTMLInputElement>('input[type="checkbox"]').element.checked).toBe(false)
+    expect(saveRequest).toHaveBeenCalledTimes(1)
   })
 })
