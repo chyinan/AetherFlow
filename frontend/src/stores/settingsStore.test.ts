@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { settingsApi } from '@/services/api/settingsApi'
 import { useAuthStore } from '@/stores/authStore'
-import type { WorkspaceMember, WorkspaceSettings } from '@/types/settings'
+import type { SettingsModelProvider, WorkspaceMember, WorkspaceSettings } from '@/types/settings'
 import { SettingsAccessError, SettingsSessionChangedError, useSettingsStore } from './settingsStore'
 
 const workspace: WorkspaceSettings = { name: '测试工作区', slug: 'fixture', region: 'local', environment: 'dev', defaultTimeoutMin: 45, retentionDays: 30 }
@@ -16,8 +16,9 @@ function setSession(admin = false, id = 'fixture-user') {
 }
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 function mockReads() {
   return {
@@ -178,5 +179,37 @@ describe('退出与角色来源', () => {
     expect(reads.members).not.toHaveBeenCalled()
     expect(reads.providers).not.toHaveBeenCalled()
     await expect(store.saveWorkspace(workspace)).rejects.toBeInstanceOf(SettingsAccessError)
+  })
+})
+
+describe('提供方保存后的目录顺序', () => {
+  it.each(['success', 'failure'] as const)('保存前发出的目录晚到 %s 不覆盖确认后的目录，其他设置仍可加载', async result => {
+    setSession(true)
+    const reads = mockReads()
+    const old = deferred<SettingsModelProvider[]>()
+    const provider = (providerKey: string, enabled: boolean): SettingsModelProvider => ({
+      id: 'provider-' + providerKey, providerKey, providerType: 'openai-compatible', name: providerKey,
+      maintainer: 'fixture', region: 'global', status: 'installed', description: '受控配置',
+      defaultModel: 'fixture-model', baseUrl: 'https://fixture.example.test/v1',
+      enabled, configured: enabled, apiKeyConfigured: false, apiKeyPreview: '', installCount: '1', tags: [],
+    })
+    const before = [provider('openai', true), provider('openrouter', false)]
+    const after = [provider('openai', false), provider('openrouter', true)]
+    reads.providers.mockReturnValueOnce(old.promise).mockResolvedValue(after)
+    vi.spyOn(settingsApi, 'updateModelProviderConfig').mockResolvedValue(after[1]!)
+    const store = useSettingsStore()
+    store.modelProviders = before
+    const loading = store.loadSettings({ includeAdmin: true })
+    await store.configureModelProvider({ providerKey: 'openrouter', enabled: true, baseUrl: after[1]!.baseUrl, defaultModel: 'fixture-model' })
+    expect(store.modelProviders).toEqual(after)
+    expect(store.providerCatalogState).toBe('ready')
+    if (result === 'success') old.resolve(before)
+    else old.reject(new Error('保存前的读取失败'))
+    await loading
+    expect(store.modelProviders).toEqual(after)
+    expect(store.providerCatalogState).toBe('ready')
+    expect(store.loadErrorCount).toBe(0)
+    expect(store.workspace).toEqual(workspace)
+    expect(settingsApi.updateModelProviderConfig).toHaveBeenCalledTimes(1)
   })
 })
