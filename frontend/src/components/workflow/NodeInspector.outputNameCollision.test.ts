@@ -135,3 +135,44 @@ it('同次名称和值补丁冲突时仍更新原展示项，解决名称后保�
   await name().setValue('analysis')
   expect(config().output).toEqual({ analysis: 'latest', a: 'secondary' })
 })
+
+it.each([true, false])('只修改含空格的原始输出键的值不吞掉其他字段（有无去空格同名项：%j）', async collision => {
+  const initial: Record<string, unknown> = { ' summary ': 'initial', ...(collision ? { summary: 'secondary' } : {}), extra: false }
+  const { store, config, dto, name } = await setup(initial)
+  await wrapper!.get('[data-config-field="outputValue"]').setValue('latest')
+  const expected = { ...initial, ' summary ': 'latest' }
+  expect(config().output).toEqual(expected)
+  expect(name().element.value).toBe(' summary ')
+  expect(dto().nodes.find(n => n.nodeId === 'end')!.config!.output).toEqual(expected)
+  store.undo(); await flushPromises(); expect(config().output).toEqual(initial)
+  store.redo(); await flushPromises(); expect(config().output).toEqual(expected)
+  await store.saveCurrentWorkflow()
+  const saved = transport.post.mock.calls.find(([url]) => url === '/workflows/definitions')![1]
+  expect(saved.nodes.find((n: { nodeId: string }) => n.nodeId === 'end').config.output).toEqual(expected)
+  store.applyWorkflowDefinition({ id: 'definition-123', name: saved.name, ...mapBackendDefinitionGraph(saved.nodes) })
+  await flushPromises()
+  expect(config().output).toEqual(expected)
+  expect(name().element.value).toBe(' summary ')
+})
+
+it('改名原始输入与隐藏键相同但去空格后不同，也必须先解决冲突', async () => {
+  const initial = { answer: 'primary', ' analysis ': 'secondary', extra: false }
+  const { store, config, dto, name } = await setup(initial)
+  await name().setValue(' analysis ')
+  expect(config().output).toEqual(initial)
+  expect(wrapper!.find('[data-testid="output-name-error"]').exists()).toBe(true)
+  expect(() => dto()).toThrow()
+  await expect(store.saveCurrentWorkflow()).rejects.toThrow('已存在')
+  expect(transport.post).not.toHaveBeenCalled()
+  await wrapper!.get('[data-config-field="outputValue"]').setValue('latest')
+  expect(config().output).toEqual({ ...initial, answer: 'latest' })
+  await name().setValue('analysis')
+  const expected = { analysis: 'latest', ' analysis ': 'secondary', extra: false }
+  expect(config().output).toEqual(expected)
+  expect(wrapper!.find('[data-testid="output-name-error"]').exists()).toBe(false)
+  await store.saveCurrentWorkflow()
+  const saved = transport.post.mock.calls.find(([url]) => url === '/workflows/definitions')![1]
+  expect(saved.nodes.find((n: { nodeId: string }) => n.nodeId === 'end').config.output).toEqual(expected)
+  store.applyWorkflowDefinition({ id: 'definition-123', name: saved.name, ...mapBackendDefinitionGraph(saved.nodes) })
+  await flushPromises(); expect(config().output).toEqual(expected)
+})

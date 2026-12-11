@@ -57,15 +57,20 @@ export function mergeWorkflowNodeConfig(kind: WorkflowNodeKind, current: Readonl
       }
     } else if (['outputName', 'outputValue', 'value'].some((key) => Object.hasOwn(patch, key))) {
       const entries = isRecord(current.output) ? Object.entries(current.output) : []
-      const selected = entries.find(([key]) => key === current.outputName || key === text(current.outputName, 'result')) ?? entries[0]
-      const name = text(config.outputName, config.outputName === undefined ? selected?.[0] ?? 'result' : 'result')
+      const selected = entries.find(([key]) => key === current.outputName)
+        ?? entries.find(([key]) => key === text(current.outputName, 'result')) ?? entries[0]
+      const nameEdited = Object.hasOwn(patch, 'outputName')
+      // 值编辑保留已加载输出的原始键，只有显式改名才规范化名称。
+      const name = nameEdited
+        ? text(config.outputName, config.outputName === undefined ? selected?.[0] ?? 'result' : 'result')
+        : selected?.[0] ?? text(config.outputName, 'result')
       const value = Object.hasOwn(patch, 'outputValue') ? patch.outputValue
         : Object.hasOwn(patch, 'value') ? patch.value
           : selected ? selected[1] : config.outputValue !== undefined ? config.outputValue : config.value
       const valueEdited = Object.hasOwn(patch, 'outputValue') || Object.hasOwn(patch, 'value')
       // 重命名过程中可能短暂经过其他输出键；保留规范配置，直到名称唯一。
       // outputName 仍指向原展示项，避免后续值编辑误改同名的隐藏项。
-      if (Object.hasOwn(patch, 'outputName') && name !== selected?.[0] && entries.some(([key]) => key === name)) {
+      if (nameEdited && entries.some(([key]) => key !== selected?.[0] && (key === name || key === patch.outputName))) {
         config.output = valueEdited && selected
           ? { ...current.output as Config, [selected[0]]: value === undefined || value === '' ? 'completed' : value }
           : current.output
@@ -75,7 +80,7 @@ export function mergeWorkflowNodeConfig(kind: WorkflowNodeKind, current: Readonl
         delete config.value
         return config
       }
-      if (Object.hasOwn(patch, 'outputName')) delete config.outputNameDraft
+      if (nameEdited) delete config.outputNameDraft
       config.outputName = config.outputName ?? name
       config.outputValue = value
       delete config.value
