@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import { CUSTOM_NODE_STORAGE_KEY, customDefinitionKey, defaultCustomDefinition, exportCustomDefinitions, importCustomDefinitions, mergeCustomDefinitions, parseCustomDefinition, type CustomDefinition } from '@/utils/customNodes'
 import CustomFieldSchemaEditor from './CustomFieldSchemaEditor.vue'
@@ -10,6 +10,8 @@ const draft = ref(defaultCustomDefinition()), headers = ref('{}'), body = ref('{
 let returnFocus: HTMLElement | null = null
 let bodyOverflow = ''
 let fileReadSequence = 0
+let transferRevision = 0
+watch(transfer, () => { transferRevision++ }, { flush: 'sync' })
 let writeController: AbortController | null = null
 const definitions = computed(() => store.customDefinitions)
 function syncLibrary(event: StorageEvent) {
@@ -51,27 +53,44 @@ async function save() {
   } catch (e) { if (visible.value && session === fileReadSequence && !(e instanceof Error && e.name === 'AbortError')) { error.value = e instanceof Error ? e.message : String(e); message.value = '' } }
 }
 async function importNodes(replaceCorrupted = false) {
-  const session = fileReadSequence
+  const session = ++fileReadSequence
   try { if (!await persist(mergeCustomDefinitions(definitions.value, importCustomDefinitions(transfer.value)), replaceCorrupted)) return; error.value = ''; message.value = '导入成功，已有工作流保持原快照。' }
   catch (e) { if (visible.value && session === fileReadSequence && !(e instanceof Error && e.name === 'AbortError')) { error.value = e instanceof Error ? e.message : String(e); message.value = '' } }
 }
 async function remove() { const session = fileReadSequence; try { if (!await persist(definitions.value.filter(item => customDefinitionKey(item) !== selected.value))) return; reset('API'); message.value = '已从本机库移除；已有工作流不受影响。' } catch (e) { if (visible.value && session === fileReadSequence && !(e instanceof Error && e.name === 'AbortError')) error.value = e instanceof Error ? e.message : String(e) } }
-function readOriginal() { try { transfer.value = localStorage.getItem('aetherflow.custom-nodes.v1') ?? '' } catch (e) { error.value = e instanceof Error ? e.message : String(e) } }
+function readOriginal() { fileReadSequence++; try { transfer.value = localStorage.getItem('aetherflow.custom-nodes.v1') ?? '' } catch (e) { error.value = e instanceof Error ? e.message : String(e) } }
+function generateExport() { fileReadSequence++; transfer.value = exportCustomDefinitions(definitions.value) }
 function download() {
+  fileReadSequence++
   const data = exportCustomDefinitions(definitions.value), url = URL.createObjectURL(new Blob([data], { type: 'application/json' }))
   const link = document.createElement('a'); link.href = url; link.download = 'aetherflow-custom-nodes.json'; link.click(); URL.revokeObjectURL(url); transfer.value = data
 }
 async function importFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  // 捕获后立即清空，允许重选同一文件，旧回执不再清空较新的选择。
+  input.value = ''
   const sequence = ++fileReadSequence
+  const revision = transferRevision
+  const ownsRead = () => visible.value && sequence === fileReadSequence
+  const reportEdited = () => {
+    error.value = ''
+    message.value = '读取期间模板包 JSON 已更改，已保留当前内容；如需载入文件，请重新选择。'
+  }
+  error.value = ''; message.value = ''
   try {
-    const file = (event.target as HTMLInputElement).files?.[0]; if (!file) return
     if (file.size > 1024 * 1024) throw new Error('导入文件不能超过 1 MiB')
     const text = await file.text()
-    if (!visible.value || sequence !== fileReadSequence) return
+    if (!ownsRead()) return
+    if (revision !== transferRevision) { reportEdited(); return }
     transfer.value = text; await importNodes()
   }
-  catch (e) { if (visible.value && sequence === fileReadSequence) error.value = e instanceof Error ? e.message : String(e) }
-  finally { (event.target as HTMLInputElement).value = '' }
+  catch (e) {
+    if (!ownsRead()) return
+    if (revision !== transferRevision) reportEdited()
+    else error.value = e instanceof Error ? e.message : String(e)
+  }
 }
 function keydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
@@ -114,7 +133,7 @@ function keydown(event: KeyboardEvent) {
           <section v-else class="space-y-3 rounded border p-3"><h3 class="font-semibold">Python 代码扩展</h3><p class="text-xs">定义 main(payload)，从 payload["inputs"] 和 payload["config"] 读取值，返回 JSON。仅交给已确认隔离的独立运行时执行，受现有语法、超时和资源限制；不支持安装依赖或请求宿主权限。</p><label class="block text-sm">代码<textarea v-model="draft.code" spellcheck="false" class="mt-1 min-h-48 w-full rounded border p-2 font-mono" /></label></section>
           <div class="flex flex-wrap gap-3"><button type="button" class="rounded bg-primary px-4 py-2 text-white" @click="save">保存模板</button><button v-if="selected" type="button" class="rounded border px-3 py-2 text-status-error" @click="remove">从本机库移除</button></div>
           <p v-if="error" role="alert" class="text-sm text-status-error">{{ error }}</p><p v-if="message" role="status" class="text-sm text-status-success">{{ message }}</p>
-          <details class="space-y-3 rounded border p-3"><summary class="cursor-pointer font-semibold">导入 / 导出模板</summary><div class="mt-3 flex flex-wrap items-center gap-3"><button type="button" class="rounded border px-3 py-2" @click="transfer = exportCustomDefinitions(definitions)">生成导出 JSON</button><button type="button" class="rounded border px-3 py-2" @click="download">下载模板包</button><label class="text-sm">导入 JSON 文件<input type="file" accept="application/json,.json" @change="importFile" /></label></div><label class="block text-sm">模板包 JSON<textarea v-model="transfer" class="mt-1 min-h-32 w-full rounded border p-2 font-mono text-xs" /></label><button type="button" class="rounded border px-3 py-2" @click="importNodes()">校验并导入 JSON</button></details>
+          <details class="space-y-3 rounded border p-3"><summary class="cursor-pointer font-semibold">导入 / 导出模板</summary><div class="mt-3 flex flex-wrap items-center gap-3"><button type="button" class="rounded border px-3 py-2" @click="generateExport">生成导出 JSON</button><button type="button" class="rounded border px-3 py-2" @click="download">下载模板包</button><label class="text-sm">导入 JSON 文件<input type="file" accept="application/json,.json" @change="importFile" /></label></div><label class="block text-sm">模板包 JSON<textarea v-model="transfer" class="mt-1 min-h-32 w-full rounded border p-2 font-mono text-xs" /></label><button type="button" class="rounded border px-3 py-2" @click="importNodes()">校验并导入 JSON</button></details>
         </fieldset>
       </section>
     </div>
