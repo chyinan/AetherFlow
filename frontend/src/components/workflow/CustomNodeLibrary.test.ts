@@ -249,3 +249,76 @@ describe('自定义节点表单与本地调试', () => {
     expect(network).not.toHaveBeenCalled()
   })
 })
+
+describe('模板文件读取与较新导入意图', () => {
+  const packageJson = (id: string) => exportCustomDefinitions([{ ...defaultCustomDefinition(), id }])
+  function transferArea() { return document.querySelector<HTMLTextAreaElement>('details textarea')! }
+  function editTransfer(value: string) { const input = transferArea(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })) }
+  async function chooseFile(read: Promise<string>) {
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, 'files', { configurable: true, value: [{ size: 30, text: () => read }] })
+    input.dispatchEvent(new Event('change', { bubbles: true })); await flushPromises()
+    expect(input.value).toBe('')
+  }
+  async function openLibrary() {
+    wrappers.push(mount(CustomNodeLibrary, { attachTo: document.body }))
+    await click('自定义节点 · API / 代码')
+    document.querySelector('details')!.open = true
+  }
+  it.each([false, true])('读取期间的新文本（恢复原值：%s）不被覆盖或自动保存，可重选同一文件', async (aba) => {
+    await openLibrary()
+    const original = packageJson('original-api'), newer = packageJson('manual-api'), fileJson = packageJson('file-api')
+    editTransfer(original); await flushPromises()
+    let resolveRead!: (text: string) => void
+    await chooseFile(new Promise(resolve => { resolveRead = resolve }))
+    editTransfer(newer)
+    if (aba) editTransfer(original)
+    await flushPromises()
+    resolveRead(fileJson); await flushPromises()
+    expect(transferArea().value).toBe(aba ? original : newer)
+    expect(useWorkflowStore().customDefinitions).toEqual([])
+    expect(localStorage.getItem(CUSTOM_NODE_STORAGE_KEY)).toBeNull()
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('请重新选择')
+    await chooseFile(Promise.resolve(fileJson))
+    expect(useWorkflowStore().customDefinitions.map(item => item.id)).toEqual(['file-api'])
+    expect(transferArea().value).toBe(fileJson)
+  })
+  it('等待文件时显式导入现有文本，旧文件不能在其后再写一次', async () => {
+    await openLibrary()
+    const manual = packageJson('manual-api')
+    editTransfer(manual); await flushPromises()
+    let resolveRead!: (text: string) => void
+    await chooseFile(new Promise(resolve => { resolveRead = resolve }))
+    await click('校验并导入 JSON')
+    const saved = localStorage.getItem(CUSTOM_NODE_STORAGE_KEY)
+    expect(useWorkflowStore().customDefinitions.map(item => item.id)).toEqual(['manual-api'])
+    resolveRead(packageJson('file-api')); await flushPromises()
+    expect(transferArea().value).toBe(manual)
+    expect(useWorkflowStore().customDefinitions.map(item => item.id)).toEqual(['manual-api'])
+    expect(localStorage.getItem(CUSTOM_NODE_STORAGE_KEY)).toBe(saved)
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('导入成功')
+  })
+  it('过期文件读取失败保留手工文本，并提示重选而不是覆盖当前错误', async () => {
+    await openLibrary()
+    let rejectRead!: (reason: Error) => void
+    await chooseFile(new Promise((_, reject) => { rejectRead = reject }))
+    const manual = packageJson('manual-api')
+    editTransfer(manual); await flushPromises()
+    rejectRead(new Error('old file read failed')); await flushPromises()
+    expect(transferArea().value).toBe(manual)
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('请重新选择')
+    expect(localStorage.getItem(CUSTOM_NODE_STORAGE_KEY)).toBeNull()
+  })
+  it('重新生成相同的导出 JSON 也接管未完成的文件读取', async () => {
+    await openLibrary(); await click('生成导出 JSON')
+    const exported = transferArea().value
+    let resolveRead!: (text: string) => void
+    await chooseFile(new Promise(resolve => { resolveRead = resolve }))
+    await click('生成导出 JSON')
+    resolveRead(packageJson('file-api')); await flushPromises()
+    expect(transferArea().value).toBe(exported)
+    expect(localStorage.getItem(CUSTOM_NODE_STORAGE_KEY)).toBeNull()
+    expect(useWorkflowStore().customDefinitions).toEqual([])
+  })
+})
