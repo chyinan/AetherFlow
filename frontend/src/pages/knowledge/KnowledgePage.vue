@@ -70,10 +70,13 @@ const processingActive = ref(false)
 const processingError = ref('')
 const pageLoading = ref(true)
 const pageError = ref('')
-const retrying = ref(false)
 const fileListError = ref('')
 const fileListRetrying = ref(false)
-const lastRetry = ref<(() => Promise<void>) | null>(null)
+type PageRetry = { run: () => Promise<void> }
+const lastRetry = shallowRef<PageRetry | null>(null)
+const activeRetry = shallowRef<PageRetry | null>(null)
+// A pending retry belongs only to the error from which it started.
+const retrying = computed(() => Boolean(lastRetry.value && activeRetry.value === lastRetry.value))
 const retrievalLoading = ref(false)
 const retrievalError = ref('')
 let retrievalRequestId = 0
@@ -119,20 +122,20 @@ function errorMessage(error: unknown) {
 
 function setPageError(error: unknown, retry: () => Promise<void>) {
   pageError.value = errorMessage(error)
-  lastRetry.value = retry
+  lastRetry.value = { run: retry }
 }
 
 async function retryLastAction() {
   const retry = lastRetry.value
-  if (!retry) {
+  if (!retry || activeRetry.value === retry) {
     return
   }
 
-  retrying.value = true
+  activeRetry.value = retry
   try {
-    await retry()
+    await retry.run()
   } finally {
-    retrying.value = false
+    if (activeRetry.value === retry) activeRetry.value = null
   }
 }
 
