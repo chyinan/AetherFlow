@@ -58,6 +58,7 @@ async function setup(path = '/runs/run-1') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/runs', name: 'runs', component: RunsPage },
     { path: '/runs/:id', name: 'run-detail', component: RunsPage },
+    { path: '/files', component: { template: '<div />' } },
   ] })
   await router.push(path); await router.isReady()
   wrapper = mount(RouterView, { attachTo: document.body, global: { plugins: [pinia, router, i18n], stubs: {
@@ -168,4 +169,124 @@ it('未选运行的列表重试成功仍完成既有默认选择并把焦点交�
   expect(router.currentRoute.value.params.id).toBe('run-2')
   expect(store.currentRun?.id).toBe('run-2')
   expect(document.activeElement).toBe(wrapper!.get('[data-testid="history-run"]').element)
+})
+
+it('浏览器历史往返也撤销未完成重试的焦点交接', async () => {
+  const original = mocks.get.getMockImplementation()!
+  mocks.get.mockImplementation((url: string, options?: unknown) => url === '/workflow-instances'
+    ? Promise.reject(new Error('受控失败')) : original(url, options))
+  const { router } = await setup('/runs/run-2?workflowId=wf-b')
+  await router.push('/runs/run-81?workflowId=wf-b'); await flushPromises()
+  const pending = deferred<unknown>()
+  mocks.get.mockImplementation((url: string, options?: unknown) => url === '/workflow-instances'
+    ? pending.promise : original(url, options))
+  const retry = wrapper!.get<HTMLButtonElement>('[data-testid="history-error"] button').element
+  retry.focus(); retry.click(); await flushPromises()
+  router.back(); await flushPromises()
+  expect(router.currentRoute.value.params.id).toBe('run-2')
+  router.forward(); await flushPromises()
+  expect(router.currentRoute.value.params.id).toBe('run-81')
+  expect(document.activeElement).toBe(retry)
+  pending.resolve(list({ workflowId: 'wf-b' })); await flushPromises()
+  expect(document.activeElement?.getAttribute('data-testid')).not.toBe('history-run')
+})
+
+it('列表重试触发终态对账时仍保留键盘位置并交接给结果', async () => {
+  const original = mocks.get.getMockImplementation()!
+  mocks.get.mockImplementation((url: string, options?: unknown) => url === '/workflow-instances'
+    ? Promise.reject(new Error('受控失败')) : original(url, options))
+  await setup('/runs/run-2?status=RUNNING')
+  const pending = deferred<unknown>()
+  const reconciled = deferred<unknown>()
+  let retries = 0
+  mocks.get.mockImplementation((url: string, options?: unknown) => url === '/workflow-instances'
+    ? (++retries === 1 ? pending.promise : reconciled.promise) : original(url, options))
+  const retry = wrapper!.get<HTMLButtonElement>('[data-testid="history-error"] button').element
+  retry.focus(); retry.click(); await flushPromises()
+  pending.resolve({ items: [{ ...records[1], status: 'SUCCESS' }, records[2]], total: 2, page: 1, pageSize: 20 })
+  await flushPromises()
+  expect(retries).toBe(2)
+  const retained = document.activeElement === retry
+  expect(retry.getAttribute('aria-disabled')).toBe('true')
+  retry.click(); await flushPromises()
+  expect(retries).toBe(2)
+  reconciled.resolve({ items: [records[2]], total: 1, page: 1, pageSize: 20 })
+  await flushPromises()
+  expect({ retained, landed: document.activeElement?.getAttribute('data-testid') }).toEqual({ retained: true, landed: 'history-run' })
+})
+
+it.each(['failure', 'focus', 'query', 'no-selection'] as const)('终态对账中的 %s 保留最新意图', async scenario => {
+  const original = mocks.get.getMockImplementation()!
+  mocks.get.mockImplementation((url: string, options?: unknown) => url === '/workflow-instances'
+    ? Promise.reject(new Error('受控失败')) : original(url, options))
+  const { router } = await setup(scenario === 'no-selection' ? '/runs?status=RUNNING' : '/runs/run-2?status=RUNNING')
+  const initialRetry = deferred<unknown>()
+  const reconciled = deferred<unknown>()
+  const matchingPage = { items: [records[2]], total: 1, page: 1, pageSize: 20 }
+  let retries = 0
+  mocks.get.mockImplementation((url: string, options?: unknown) => url === '/workflow-instances'
+    ? [initialRetry.promise, reconciled.promise][retries++] ?? Promise.resolve(matchingPage) : original(url, options))
+  const retry = wrapper!.get<HTMLButtonElement>('[data-testid="history-error"] button').element
+  retry.focus(); retry.click(); await flushPromises()
+  initialRetry.resolve({ ...matchingPage, items: [{ ...records[1], status: 'SUCCESS' }, records[2]] })
+  await flushPromises()
+  expect(retries).toBe(2)
+  const search = wrapper!.get<HTMLInputElement>('[data-testid="history-search"]').element
+  if (scenario === 'focus') search.focus()
+  if (scenario === 'query') {
+    await router.push('/runs/run-2?status=RUNNING&q=nonexistent')
+    await flushPromises()
+  }
+  if (scenario === 'failure') {
+    reconciled.reject(new Error('受控对账失败'))
+    await flushPromises()
+    expect(document.activeElement).toBe(retry)
+    expect(retry.hasAttribute('aria-disabled')).toBe(false)
+    retry.click()
+    await flushPromises()
+    expect(retries).toBe(3)
+    expect(document.activeElement).toBe(wrapper!.get('[data-testid="history-run"]').element)
+  } else {
+    reconciled.resolve(matchingPage); await flushPromises()
+    if (scenario === 'focus') expect(document.activeElement).toBe(search)
+    if (scenario === 'query') expect(document.activeElement).toBe(document.body)
+    if (scenario === 'no-selection') {
+      expect(router.currentRoute.value.params.id).toBe('run-3')
+      expect(document.activeElement).toBe(wrapper!.get('[data-testid="history-run"]').element)
+    }
+    expect(retries).toBe(2)
+  }
+})
+
+it('立即返回的多次对账也只交接一次焦点', async () => {
+  const original = mocks.get.getMockImplementation()!
+  mocks.get.mockImplementation((url: string, options?: unknown) => url === '/workflow-instances'
+    ? Promise.reject(new Error('受控失败')) : original(url, options))
+  await setup('/runs/run-2?status=RUNNING')
+  const pages = [
+    [{ ...records[1], status: 'SUCCESS' }, records[2]],
+    [{ ...records[4], status: 'SUCCESS' }, records[2]],
+    [records[2]],
+  ]
+  let reads = 0
+  mocks.get.mockImplementation((url: string, options?: unknown) => {
+    if (url !== '/workflow-instances') return original(url, options)
+    const items = pages[reads++] ?? pages[2]
+    return Promise.resolve({ items, total: items.length, page: 1, pageSize: 20 })
+  })
+  const retry = wrapper!.get<HTMLButtonElement>('[data-testid="history-error"] button').element
+  const focusedRows: EventTarget[] = []
+  const recordRowFocus = (event: FocusEvent) => {
+    if (event.target instanceof HTMLElement && event.target.dataset.testid === 'history-run') {
+      focusedRows.push(event.target)
+    }
+  }
+  document.addEventListener('focusin', recordRowFocus)
+  try {
+    retry.focus(); retry.click(); await flushPromises()
+    expect(reads).toBe(3)
+    expect(focusedRows).toEqual([wrapper!.get('[data-testid="history-run"]').element])
+  } finally {
+    document.removeEventListener('focusin', recordRowFocus)
+  }
 })

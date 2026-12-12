@@ -36,6 +36,7 @@ const runHistoryRegion = ref<HTMLElement | null>(null)
 const retryingHistory = ref(false)
 let historyRetryGeneration = 0
 let historyRetryCleanup: (() => void) | undefined
+const historyReconciliations = new WeakMap<Promise<void>, Promise<void>>()
 const historyKey = computed(() => JSON.stringify([filters.value.workflowId, filters.value.status, filters.value.page, filters.value.pageSize]))
 const confirmedTerminalStatuses = new Set(['SUCCESS', 'FAILED', 'CANCELLED'])
 const historyStatusMismatches = computed(() => new Set(runStore.historyRuns
@@ -463,7 +464,9 @@ watch([historyKey, historyStatusMismatches, () => runStore.historyLoading, () =>
   if (newTerminalRuns.length === 0) return
   newTerminalRuns.forEach(id => reconciledTerminalRuns.add(id))
   // 运行事件可能先于列表投影持久化；同一查询对该终态只自动重取一次。
-  retryHistoryPage()
+  const from = historyRequest
+  const ready = retryHistoryPage()
+  if (from) historyReconciliations.set(from, ready)
 })
 
 onBeforeUnmount(() => {
@@ -522,6 +525,7 @@ async function focusAfterRunNavigation(expectedPath: string, navigate: () => Ret
 function retryHistoryPage() {
   const ready = requestHistoryPage()
   if (!selectedRouteId.value) void syncRunFromRoute(undefined, ready)
+  return ready
 }
 
 async function retryHistoryFromList(event: Event) {
@@ -533,7 +537,12 @@ async function retryHistoryFromList(event: Event) {
   let focusIntentChanged = false
   const recordFocusIntent = () => { focusIntentChanged = true }
   const intentEvents = ['focusin', 'input', 'pointerdown'] as const
+  // 读取未完成时，已提交的导航（包括往返同一路径）也是更新的焦点意图。
+  const stopRouteIntent = watch(() => route.fullPath, () => {
+    if (runStore.historyLoading) recordFocusIntent()
+  }, { flush: 'sync' })
   const cleanup = () => {
+    stopRouteIntent()
     intentEvents.forEach(type => document.removeEventListener(type, recordFocusIntent))
     if (historyRetryCleanup === cleanup) historyRetryCleanup = undefined
   }
@@ -541,9 +550,16 @@ async function retryHistoryFromList(event: Event) {
   intentEvents.forEach(type => document.addEventListener(type, recordFocusIntent))
   retryingHistory.value = true
   try {
-    const ready = requestHistoryPage()
+    let ready = requestHistoryPage()
     if (!selectedRouteId.value) void syncRunFromRoute(undefined, ready)
     await ready
+    // 对账是本次重试的后续读取；不接管其他筛选或手动刷新。
+    while (active && generation === historyRetryGeneration) {
+      const reconciliation = historyReconciliations.get(ready)
+      if (!reconciliation) break
+      ready = reconciliation
+      await ready
+    }
   } finally {
     if (generation === historyRetryGeneration) {
       const mayRestore = focused && document.activeElement === button && !focusIntentChanged
