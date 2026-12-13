@@ -643,6 +643,7 @@ export const jaJP = {
       codeExecutionUnavailableHint: 'コードは独立したランタイムへ送信され、言語・タイムアウト・出力サイズの制限を受けます。ランタイムが無効または利用できない場合は明確なエラーになります。アプリケーションプロセス内では実行しません。',
       codeLanguage: 'コード言語',
       outputVariableName: '出力変数名',
+      templateRequired: '保存または実行する前に、空白以外の文字を含むテキストテンプレートを入力してください。',
       templateVariablesTitle: 'ワークフロー変数を使用',
       templateVariablesHint: 'ワークフローコンテキストのトップレベル変数を直接参照できます。単純な {syntax} 置換のみ対応しています。',
       templateSyntax: '{syntax} 変数テンプレート',

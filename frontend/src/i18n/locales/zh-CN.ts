@@ -647,6 +647,7 @@ export const zhCN = {
       codeExecutionUnavailableHint: '代码不会在应用进程内执行，而是发送到独立运行时，并受语言、超时和输出大小限制。运行时未启用或不可用时，节点会返回明确错误。',
       codeLanguage: '代码语言',
       outputVariableName: '输出变量名',
+      templateRequired: '文本模板不能为空或只包含空白，请填写后再保存或运行。',
       templateVariablesTitle: '使用工作流变量',
       templateVariablesHint: '模板可直接引用当前工作流上下文中的顶层变量，无需重复声明输入参数；当前只支持简单的 {syntax} 替换。',
       templateSyntax: '{syntax} 变量模板',
