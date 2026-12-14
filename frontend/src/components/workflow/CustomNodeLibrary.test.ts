@@ -322,3 +322,27 @@ describe('模板文件读取与较新导入意图', () => {
     expect(useWorkflowStore().customDefinitions).toEqual([])
   })
 })
+
+ describe('模板库输入法 Escape 归属', () => {
+  it.each([
+    { label: '组合选词', init: { isComposing: true } },
+    { label: '兼容组合键码', init: { keyCode: 229 } },
+    { label: '组合结束后的按住重复', init: { repeat: true } },
+  ])('$label 不关闭弹窗或丢弃草稿', async ({ init }) => {
+    wrappers.push(mount(CustomNodeLibrary, { attachTo: document.body }))
+    await click('自定义节点 · API / 代码')
+    const input = [...document.querySelectorAll<HTMLInputElement>('input')].find(element => element.value === 'my-api')!
+    input.focus(); input.value = 'ime-draft'; input.dispatchEvent(new Event('input', { bubbles: true })); await flushPromises()
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init })
+    input.dispatchEvent(event); await flushPromises()
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(input.isConnected).toBe(true)
+    expect(input.value).toBe('ime-draft')
+    expect(document.activeElement).toBe(input)
+    expect(event.defaultPrevented).toBe(false)
+    expect(localStorage.getItem(CUSTOM_NODE_STORAGE_KEY)).toBeNull()
+    // 放开后再次显式按 Escape 仍沿用普通取消语义。
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await flushPromises()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+})

@@ -93,7 +93,14 @@ async function importFile(event: Event) {
   }
 }
 function keydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
+  if (event.key === 'Escape') {
+    event.stopPropagation()
+    // 输入法先取消候选；组合结束后仍按住的 Escape 不应丢弃模板草稿。
+    if (event.isComposing || event.keyCode === 229 || event.repeat) return
+    event.preventDefault()
+    close()
+    return
+  }
   if (event.key === 'Tab') {
     const elements = [...(panel.value?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]') ?? [])].filter(element => {
       const closed = element.closest('details:not([open])')
