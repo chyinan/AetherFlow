@@ -89,6 +89,7 @@ const plannerMode = ref(false)
 const plannerController = ref<AbortController | null>(null)
 const chatController = ref<AbortController | null>(null)
 const streamingChatMessageId = ref<string | null>(null)
+let streamingChatScope: { workflowId: string | undefined; key: string } | null = null
 const stoppedChatMessageIds = ref(new Set<string>())
 const chatErrors = ref(new Map<string, string>())
 let streamingChatTurnSequence = 0
@@ -450,6 +451,7 @@ function resetConversationState() {
   chatController.value?.abort()
   plannerController.value = null
   chatController.value = null
+  streamingChatScope = null
   streamingChatMessageId.value = null
   stoppedChatMessageIds.value.clear()
   chatErrors.value.clear()
@@ -790,7 +792,6 @@ async function sendPrompt(value = prompt.value, options: SendPromptOptions = {})
     intent ? `${text}\n\n${workflowCopilotPrompt(intent)}` : text
   )
   const sessionAtStart = plannerSessionSequence
-  const workflowIdAtStart = props.context?.workflowId
   const turn = ++streamingChatTurnSequence
   messages.value.push({
     id: `copilot-chat-user-${turn}`,
@@ -812,14 +813,15 @@ async function sendPrompt(value = prompt.value, options: SendPromptOptions = {})
   const controller = new AbortController()
   chatController.value = controller
   streamingChatMessageId.value = assistantMessageId
-  const scopeKeyAtStart = conversationSessionKey(props.context)
+  const scope = { workflowId: props.context?.workflowId, key: conversationSessionKey(props.context) }
+  streamingChatScope = scope
   const stillCurrent = () => !controller.signal.aborted && chatController.value === controller
-    && sessionAtStart === plannerSessionSequence && workflowIdAtStart === props.context?.workflowId
-    && scopeKeyAtStart === conversationSessionKey(props.context)
+    && sessionAtStart === plannerSessionSequence && streamingChatScope === scope
+    && scope.workflowId === props.context?.workflowId && scope.key === conversationSessionKey(props.context)
   if (!conversationId.value) {
     // 先记住未确认状态；断线或关闭后不把未知会话悄悄当成可续聊的新会话。
     conversationIdentityUnconfirmed.value = true
-    writeConversationSelection(scopeKeyAtStart, UNCONFIRMED_CONVERSATION)
+    writeConversationSelection(scope.key, UNCONFIRMED_CONVERSATION)
   }
   try {
     const model = selectedModel.value
@@ -888,6 +890,7 @@ async function sendPrompt(value = prompt.value, options: SendPromptOptions = {})
 
 function finishStreamingChat() {
   chatController.value = null
+  streamingChatScope = null
   streamingChatMessageId.value = null
   loading.value = false
   if (conversationIdentityUnconfirmed.value) historyNotice.value = t('copilot.historyIdentityUnconfirmed')
@@ -1432,6 +1435,12 @@ watch(() => conversationSessionKey(props.context), () => {
       }
       conversationId.value = undefined
       writeConversationSelection(nextScopeKey, 'new')
+    }
+    if (controller && streamingChatMessageId.value && streamingChatScope && !controller.signal.aborted) {
+      // 普通聊天不生成画布候选；同一草稿首存只迁移接收归属，不能丢掉后续正文或错误。
+      streamingChatScope.workflowId = props.context?.workflowId
+      streamingChatScope.key = nextScopeKey
+      if (conversationIdentityUnconfirmed.value) writeConversationSelection(nextScopeKey, UNCONFIRMED_CONVERSATION)
     }
     if (conversationId.value) {
       writeConversationSelection(nextScopeKey, conversationId.value)
