@@ -61,7 +61,7 @@ const canvasEditSizeBlocked = computed(() => directEditMode.value && Boolean(pro
 const canvasEditSizeNoticeId = `copilot-canvas-size-${useId()}`
 const canvasEditResults = ref(new Map<string, { success: boolean; text: string }>())
 const canvasEditPendingId = ref<string | null>(null)
-const prompt = ref('')
+const prompt = defineModel<string>('composerDraft', { default: '' })
 const promptRows = computed(() => Math.min(5, 1 + (prompt.value.match(/\n/g)?.length ?? 0)))
 const loading = ref(false)
 const conversationSelectionPending = ref(false)
