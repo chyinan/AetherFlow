@@ -157,6 +157,7 @@ const retryingCancellationCleanup = computed(() => Boolean(
   runStore.currentRun && retryingCancellationCleanupRunIds.value.has(runStore.currentRun.id),
 ))
 let cancellationCleanupPoll: ReturnType<typeof setInterval> | undefined
+let cancellationCleanupAutomaticRead: { runId: string; selectionGeneration: number } | null = null
 const cancelling = computed(() => Boolean(runStore.currentRun && cancellingRunIds.value.has(runStore.currentRun.id)))
 const cancellationError = computed(() => {
   const run = runStore.currentRun
@@ -285,6 +286,23 @@ async function refreshCancellationCleanup() {
   }
 }
 
+async function pollCancellationCleanup() {
+  const runId = selectedRun.value?.id
+  if (!runId) return
+  const selectionGeneration = cancellationCleanupSelectionGeneration
+  if (cancellationCleanupAutomaticRead?.runId === runId
+    && cancellationCleanupAutomaticRead.selectionGeneration === selectionGeneration) return
+  const request = { runId, selectionGeneration }
+  cancellationCleanupAutomaticRead = request
+  try {
+    // 慢读取仍在等待时跳过本轮，不能用新轮询淘汰它的正常回执。
+    await refreshCancellationCleanup()
+  } finally {
+    // 切换选择后可立即读取；旧请求结束不能释放新选择的读取。
+    if (cancellationCleanupAutomaticRead === request) cancellationCleanupAutomaticRead = null
+  }
+}
+
 async function refreshCancellationCleanupFromPanel(event: MouseEvent) {
   if (!selectedDetailReady.value || !cancellationCleanupError.value
     || refreshingCancellationCleanup.value || retryingCancellationCleanup.value) return
@@ -347,12 +365,12 @@ watch([
     if (cancellationCleanupRetryError.value && hasNewCleanupAttempt(cleanup, cancellationCleanupRetryError.value)) {
       cancellationCleanupRetryError.value = null
     }
-    if (!cleanup && !refreshingCancellationCleanup.value) void refreshCancellationCleanup()
+    if (!cleanup && !refreshingCancellationCleanup.value) void pollCancellationCleanup()
     if (cancellationCleanupPoll) clearInterval(cancellationCleanupPoll)
     if (cleanup?.retryable || ['PENDING', 'PROCESSING', 'FAILED'].includes(cleanup?.status ?? '')) {
       cancellationCleanupPoll = setInterval(() => {
         // 定时读取不抢占用户主动刷新或清理重试的回执。
-        if (!retryingCancellationCleanup.value && !refreshingCancellationCleanup.value) void refreshCancellationCleanup()
+        if (!retryingCancellationCleanup.value && !refreshingCancellationCleanup.value) void pollCancellationCleanup()
       }, 5_000)
     }
   }, { immediate: true, flush: 'sync' })

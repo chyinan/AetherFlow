@@ -765,3 +765,148 @@ it('已显示的重试错误不跟随选择到另一条运行或重开的同一�
   expect(wrapper!.get('[data-testid="cancel-cleanup-status"]').find('[role="alert"]').exists()).toBe(false)
   expect(posts()).toHaveLength(1)
 })
+
+it.each([4_500, 5_500, 9_000])('自动清理读取耗时 %ims 时不叠加轮询，正常完成仍更新界面并停止读取', async latency => {
+  vi.useFakeTimers()
+  status = 'CANCELLED'
+  cleanupStatus = { workflowInstanceId: 101, status: 'PROCESSING', attemptCount: 1, retryable: false }
+  const { store } = await setup()
+  const previousAdapter = axiosInstance.defaults.adapter as (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>
+  let reads = 0
+  let successes = 0
+  axiosInstance.defaults.adapter = async config => {
+    if (!config.url?.endsWith('/cancellation-cleanup')) return previousAdapter(config)
+    reads += 1
+    await new Promise(resolve => setTimeout(resolve, latency))
+    successes += 1
+    return response(config, { ...cleanupRetryStatus, attemptCount: 1 })
+  }
+
+  await vi.advanceTimersByTimeAsync(21_000); await flushPromises()
+  expect(successes).toBe(1)
+  expect(reads).toBe(1)
+  expect(store.currentRun?.cancellationCleanup?.status).toBe('COMPLETE')
+  expect(wrapper!.get('[data-testid="cancel-cleanup-status"]').text()).toContain(i18n.global.t('runs.cleanupComplete'))
+  await vi.advanceTimersByTimeAsync(10_000); await flushPromises()
+  expect(reads).toBe(1)
+  expect(vueErrors).toEqual([])
+})
+
+it('自动清理读取失败后释放当前读取，后续轮询可以恢复完成状态', async () => {
+  vi.useFakeTimers()
+  status = 'CANCELLED'
+  cleanupStatus = { workflowInstanceId: 101, status: 'PROCESSING', attemptCount: 1, retryable: false }
+  const { store } = await setup()
+  const previousAdapter = axiosInstance.defaults.adapter as (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>
+  let reads = 0
+  axiosInstance.defaults.adapter = async config => {
+    if (!config.url?.endsWith('/cancellation-cleanup')) return previousAdapter(config)
+    const read = ++reads
+    await new Promise(resolve => setTimeout(resolve, 6_000))
+    if (read === 1) throw new AxiosError('Cleanup status is not ready', 'ERR_BAD_RESPONSE', config, undefined,
+      response(config, { message: '清理状态暂不可读' }, 404))
+    return response(config, { ...cleanupRetryStatus, attemptCount: 1 })
+  }
+
+  await vi.advanceTimersByTimeAsync(11_000); await flushPromises()
+  expect(reads).toBe(1)
+  expect(wrapper!.get('[data-testid="cancel-cleanup-status"]').get('[role="alert"]').text()).toContain('清理状态暂不可读')
+  await vi.advanceTimersByTimeAsync(10_000); await flushPromises()
+  expect(reads).toBe(2)
+  expect(store.currentRun?.cancellationCleanup?.status).toBe('COMPLETE')
+  expect(wrapper!.get('[data-testid="cancel-cleanup-status"]').find('[role="alert"]').exists()).toBe(false)
+  expect(vueErrors).toEqual([])
+})
+
+it('自动清理读取不阻止手动重试，迟到的读取也不能覆盖手动完成回执', async () => {
+  vi.useFakeTimers()
+  status = 'CANCELLED'
+  cleanupStatus = { workflowInstanceId: 101, status: 'FAILED', attemptCount: 1, retryable: true }
+  const { store } = await setup()
+  const previousAdapter = axiosInstance.defaults.adapter as (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>
+  let automaticReads = 0
+  axiosInstance.defaults.adapter = async config => {
+    if (!config.url?.endsWith('/cancellation-cleanup')) return previousAdapter(config)
+    automaticReads += 1
+    await new Promise(resolve => setTimeout(resolve, 6_000))
+    return response(config, { ...cleanupStatus, status: 'PROCESSING', retryable: false })
+  }
+
+  await vi.advanceTimersByTimeAsync(5_000); await flushPromises()
+  expect(automaticReads).toBe(1)
+  await wrapper!.get('[data-testid="retry-cancel-cleanup"]').trigger('click'); await flushPromises()
+  expect(posts().map(request => request.url)).toEqual(['/workflow/runtime/instances/101/cancellation-cleanup/retry'])
+  expect(store.currentRun?.cancellationCleanup?.status).toBe('COMPLETE')
+  await vi.advanceTimersByTimeAsync(15_000); await flushPromises()
+  expect(automaticReads).toBe(1)
+  expect(store.currentRun?.cancellationCleanup).toEqual(cleanupRetryStatus)
+  expect(wrapper!.get('[data-testid="cancel-cleanup-status"]').text()).toContain(i18n.global.t('runs.cleanupComplete'))
+  expect(vueErrors).toEqual([])
+})
+
+it('自动清理读取只占用当前选择，切换运行可以立即读取新运行且旧回执不污染新状态', async () => {
+  vi.useFakeTimers()
+  status = 'CANCELLED'
+  cleanupStatus = { workflowInstanceId: 101, status: 'PROCESSING', attemptCount: 1, retryable: false }
+  const { router, store } = await setup()
+  const previousAdapter = axiosInstance.defaults.adapter as (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>
+  const reads: number[] = []
+  axiosInstance.defaults.adapter = async config => {
+    if (!config.url?.endsWith('/cancellation-cleanup')) return previousAdapter(config)
+    const instanceId = Number(config.url.match(/instances\/(\d+)/)?.[1])
+    reads.push(instanceId)
+    if (instanceId === 101) {
+      await new Promise(resolve => setTimeout(resolve, 6_000))
+      return response(config, cleanupStatus)
+    }
+    return response(config, { ...cleanupRetryStatus, workflowInstanceId: instanceId })
+  }
+
+  await vi.advanceTimersByTimeAsync(5_000); await flushPromises()
+  await router.push('/runs/run-102'); await flushPromises()
+  expect(reads).toEqual([101, 102])
+  expect(store.currentRun?.id).toBe('run-102')
+  expect(store.currentRun?.cancellationCleanup?.status).toBe('COMPLETE')
+  await vi.advanceTimersByTimeAsync(10_000); await flushPromises()
+  expect(reads).toEqual([101, 102])
+  expect(store.currentRun?.id).toBe('run-102')
+  expect(store.currentRun?.cancellationCleanup?.status).toBe('COMPLETE')
+  expect(wrapper!.get('[data-testid="cancel-cleanup-status"]').text()).toContain(i18n.global.t('runs.cleanupComplete'))
+  expect(vueErrors).toEqual([])
+})
+
+it('自动清理读取不阻止离开后重开同一运行，旧选择回执不能替代新读取', async () => {
+  vi.useFakeTimers()
+  status = 'CANCELLED'
+  historyInstanceIds = [101]
+  const previousAdapter = axiosInstance.defaults.adapter as (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>
+  const reads: Array<ReturnType<typeof deferred<unknown>>> = []
+  axiosInstance.defaults.adapter = async config => {
+    if (config.url === '/workflow-instances/102') return response(config, {
+      id: 102, definitionId: 7, workflowName: '另一条已完成运行', status: 'SUCCESS', nodes: [],
+    })
+    if (config.url === '/workflow/runtime/observability/102') return response(config, {
+      workflowId: '102', runtimeState: 'SUCCESS', progress: 1,
+    })
+    if (config.url === '/workflow/runtime/instances/101/cancellation-cleanup') {
+      const read = deferred<unknown>()
+      reads.push(read)
+      return read.promise.then(value => response(config, value))
+    }
+    return previousAdapter(config)
+  }
+  const { router, store } = await setup()
+  expect(reads).toHaveLength(1)
+  await router.push('/runs/run-102'); await flushPromises()
+  expect(store.currentRun?.backendStatus).toBe('SUCCESS')
+  await router.push('/runs/run-101'); await flushPromises()
+  expect(reads).toHaveLength(2)
+  reads[0]!.resolve(cleanupRetryStatus); await flushPromises()
+  expect(store.currentRun?.cancellationCleanup).toBeUndefined()
+  const current = { ...cleanupRetryStatus, status: 'NOT_REQUIRED' }
+  reads[1]!.resolve(current); await flushPromises()
+  expect(store.currentRun?.cancellationCleanup).toEqual(current)
+  expect(wrapper!.get('[data-testid="cancel-cleanup-status"]').text()).toContain(i18n.global.t('runs.cleanupNotRequired'))
+  expect(posts()).toHaveLength(0)
+  expect(vueErrors).toEqual([])
+})
