@@ -223,4 +223,28 @@ describe('项目列表读取与已确认创建的连续性', () => {
     expect(store.currentProjectId).toBe('second')
     expect(store.currentProject?.id).toBe('second')
   })
+
+  it('创建期间偏移分页重复边界行时，每个项目只保留一张卡片', async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => project(`p${index + 1}`))
+    const finalPage = deferred<{ records: ReturnType<typeof project>[]; total: number }>()
+    mocks.get.mockImplementation((_url: string, options: { params: { page: number } }) => options.params.page === 1
+      ? Promise.resolve({ records: firstPage, total: 101 }) : finalPage.promise)
+    mocks.post.mockResolvedValue(project('p102', '新建项目'))
+    const { store } = await setup()
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    await create('新建项目')
+    // 服务端按更新时间降序：新记录插到第一页后，第二页再次包含原边界 p100。
+    finalPage.resolve({ records: [project('p100'), project('p101')], total: 102 })
+    await flushPromises()
+    const ids = store.projects.map(item => item.id)
+    expect(ids).toHaveLength(102)
+    expect(new Set(ids).size).toBe(102)
+    expect(ids.filter(id => id === 'p100')).toHaveLength(1)
+    expect(ids.filter(id => id === 'p102')).toHaveLength(1)
+    expect(store.currentProjectId).toBe('p102')
+    expect(wrapper!.findAll('article')).toHaveLength(102)
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+    expect(errors).toEqual([])
+  })
+
 })

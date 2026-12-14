@@ -121,7 +121,15 @@ export const projectApi = {
       params: { page, size: pageSize },
       source: 'workflow',
     }))
-    return records.map(mapProject)
+    const seen = new Set<string>()
+    return records.filter(project => {
+      // 偏移分页期间有项目更新或创建时，后页可能再次包含上一页边界。
+      const id = stringOr(project.id, '')
+      if (!id) return true
+      if (seen.has(id)) return false
+      seen.add(id)
+      return true
+    }).map(mapProject)
   },
   async getProject(projectId: string) {
     const project = await apiClient.get<ProjectSummaryResponse>(
