@@ -68,6 +68,7 @@ const selectedOutsidePage = computed(() => selectedDetailReady.value && runStore
   && !visibleRuns.value.some(run => run.id === runStore.currentRun?.id))
 let historyRequest: Promise<void> | undefined
 const confirmedHistoryKey = ref<string>()
+const confirmedHistoryRequestId = ref<number>()
 let routeGeneration = 0
 let detailNavigationGeneration = 0
 const defaultSelectionReady = ref(false)
@@ -75,7 +76,7 @@ const detailFocusCleanups = new Set<() => void>()
 let active = true
 
 function requestHistoryPage() {
-  confirmedHistoryKey.value = undefined
+  confirmedHistoryRequestId.value = undefined
   const requestKey = historyKey.value
   const workflowFilter = filters.value.workflowId || undefined
   // 数字工作流 ID 是定义 ID，精确匹配；其他取值沿用旧参数保持兼容。
@@ -88,7 +89,10 @@ function requestHistoryPage() {
   })
   const requestId = runStore.historyRequestId
   historyRequest = request.then(() => {
-    if (active && runStore.historyRequestId === requestId && !runStore.historyError) confirmedHistoryKey.value = requestKey
+    if (active && runStore.historyRequestId === requestId && !runStore.historyError) {
+      confirmedHistoryKey.value = requestKey
+      confirmedHistoryRequestId.value = requestId
+    }
   })
   return historyRequest
 }
@@ -455,13 +459,13 @@ watch(
 
 let reconciliationKey = historyKey.value
 const reconciledTerminalRuns = new Set<string>()
-watch([historyKey, confirmedHistoryKey, historyStatusMismatches, () => runStore.historyLoading, () => runStore.historyError], ([key, confirmedKey, mismatches, loading, error]) => {
+watch([historyKey, confirmedHistoryKey, confirmedHistoryRequestId, historyStatusMismatches, () => runStore.historyLoading, () => runStore.historyError], ([key, confirmedKey, confirmedRequestId, mismatches, loading, error]) => {
   if (key !== reconciliationKey) {
     reconciliationKey = key
     reconciledTerminalRuns.clear()
   }
   // 旧页仍在缓存中时，不能把它按新筛选条件解释为投影滞后。
-  if (!active || key !== confirmedKey || loading || error) return
+  if (!active || key !== confirmedKey || confirmedRequestId !== runStore.historyRequestId || loading || error) return
   const newTerminalRuns = [...mismatches].filter(id => !reconciledTerminalRuns.has(id))
   if (newTerminalRuns.length === 0) return
   newTerminalRuns.forEach(id => reconciledTerminalRuns.add(id))
