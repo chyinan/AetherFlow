@@ -656,6 +656,7 @@ export const enUS = {
       stringLiteral: 'String',
       jsonValue: 'JSON value (scalar, object, array, or null)',
       invalidJsonValue: 'Enter a valid JSON value. Use "" for an empty string.',
+      inexactJsonNumber: "A JSON number would lose precision when saved. Put exact IDs or numbers in double quotes.",
       extractionParameters: 'Extraction parameters',
       importFromTool: 'Import from tool',
       extractionUnset: 'Extraction parameters not set',
