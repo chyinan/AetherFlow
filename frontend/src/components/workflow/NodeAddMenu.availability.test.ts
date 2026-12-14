@@ -39,12 +39,13 @@ afterEach(() => {
   canvas = undefined
 })
 
-async function openMenu(input: 'detached' | 'keyboard' | 'pointer' = 'detached', realLibrary = false) {
+async function openMenu(input: 'detached' | 'keyboard' | 'pointer' = 'detached', realLibrary = false, addLaterNode = false) {
   const pinia = createPinia()
   const store = useWorkflowStore(pinia)
   const capabilities = unavailableWorkflowCapabilities(unavailableReason)
   store.templates = applyWorkflowCapabilities(nodeTemplates, capabilities)
   const source = store.addNodeFromTemplate(nodeTemplates.find(item => item.kind === 'start')!, { x: 0, y: 0 })!
+  if (addLaterNode) expect(store.addNodeFromTemplate(nodeTemplates.find(item => item.kind === 'prompt')!, { x: 320, y: 0 })).not.toBeNull()
   store.markSaved()
 
   const view = mount(WorkflowCanvas, {
@@ -321,5 +322,55 @@ describe('节点加号菜单的键盘焦点', () => {
 
     expect(view.findComponent(NodeAddMenu).exists()).toBe(false)
     expect(document.activeElement).toBe(outside.element)
+  })
+})
+
+describe('节点加号菜单的源节点变化', () => {
+  it.each(['搜索框', '节点选项', '加号'] as const)('撤销源节点后关闭菜单，并将%s的焦点移到节点目录', async target => {
+    const { view, menu, option, opener, store } = await openMenu(target === '加号' ? 'pointer' : 'keyboard')
+    const focused = target === '搜索框' ? menu.get('input') : target === '节点选项' ? option('prompt') : opener
+    focused.element.focus()
+
+    expect(store.undo()).toBe(true)
+    await nextTick()
+    await nextTick()
+
+    expect(view.findComponent(NodeAddMenu).exists()).toBe(false)
+    expect(document.activeElement).toBe(view.get('input[type="search"]').element)
+    expect(store.nodes).toEqual([])
+    expect(store.edges).toEqual([])
+  })
+
+  it('源节点消失时不从菜单外的可用控件抢回焦点', async () => {
+    const { view, store } = await openMenu('pointer')
+    const toolbar = document.createElement('button')
+    document.body.append(toolbar)
+    try {
+      toolbar.focus()
+      expect(store.undo()).toBe(true)
+      await nextTick()
+      await nextTick()
+
+      expect(view.findComponent(NodeAddMenu).exists()).toBe(false)
+      expect(document.activeElement).toBe(toolbar)
+    } finally {
+      toolbar.remove()
+    }
+  })
+
+  it('撤销不相关的节点后保留打开的菜单及当前选项，仍可继续连线', async () => {
+    const { view, option, store, source } = await openMenu('keyboard', false, true)
+    const prompt = option('prompt')
+    prompt.element.focus()
+
+    expect(store.undo()).toBe(true)
+    await nextTick()
+    expect(store.nodes.map(node => node.id)).toEqual([source.id])
+    expect(view.findComponent(NodeAddMenu).exists()).toBe(true)
+    expect(document.activeElement).toBe(prompt.element)
+    await prompt.trigger('click')
+
+    const added = store.nodes.find(node => node.data.kind === 'prompt')!
+    expect(store.edges).toEqual([expect.objectContaining({ source: source.id, target: added.id })])
   })
 })
