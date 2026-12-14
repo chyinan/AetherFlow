@@ -693,6 +693,13 @@ function handleBeforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = ''
 }
 
+function restoreWorkflowHistory(action: 'undo' | 'redo') {
+  if (!workflowStore[action]()) return false
+  // 按钮和画布快捷键都代表用户继续编辑，迟到的模板列表不再抢占焦点。
+  workflowTemplateInputRevision += 1
+  return true
+}
+
 function handleEditorKeydown(event: KeyboardEvent) {
   // 离开确认弹窗打开时隔离画布快捷键：撤销/重做不得在用户做决定时改动画布。
   // 模板选择器同样是模态交互。读取、重试和空白引导都没有可编辑的当前画布。
@@ -708,11 +715,11 @@ function handleEditorKeydown(event: KeyboardEvent) {
     return
   }
   if (event.key.toLowerCase() === 'z' && !event.shiftKey) {
-    if (workflowStore.undo()) {
+    if (restoreWorkflowHistory('undo')) {
       event.preventDefault()
     }
   } else if (event.key.toLowerCase() === 'y' || (event.key.toLowerCase() === 'z' && event.shiftKey)) {
-    if (workflowStore.redo()) {
+    if (restoreWorkflowHistory('redo')) {
       event.preventDefault()
     }
   }
@@ -1722,11 +1729,11 @@ function handleCopilotCanvasEdit(request: CopilotWorkflowDraftApplyRequest) {
             ? t(copyingWorkflow ? 'workflow.openingCreatedCopy' : 'workflow.retryOpenCreatedCopy')
             : t(copyingWorkflow ? 'workflow.copyingWorkflow' : 'workflow.copyWorkflow') }}
         </button>
-        <button type="button" class="inline-flex items-center gap-2 rounded-md border border-app-border bg-white px-3 py-2 text-sm text-text-secondary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50" :title="t('workflow.undo')" :aria-label="t('workflow.undo')" :disabled="!workflowStore.canUndo" @click="workflowStore.undo">
+        <button type="button" class="inline-flex items-center gap-2 rounded-md border border-app-border bg-white px-3 py-2 text-sm text-text-secondary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50" :title="t('workflow.undo')" :aria-label="t('workflow.undo')" :disabled="!workflowStore.canUndo" @click="restoreWorkflowHistory('undo')">
           <Undo2 class="h-4 w-4" />
           <span class="hidden xl:inline">{{ t('workflow.undo') }}</span>
         </button>
-        <button type="button" class="inline-flex items-center gap-2 rounded-md border border-app-border bg-white px-3 py-2 text-sm text-text-secondary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50" :title="t('workflow.redo')" :aria-label="t('workflow.redo')" :disabled="!workflowStore.canRedo" @click="workflowStore.redo">
+        <button type="button" class="inline-flex items-center gap-2 rounded-md border border-app-border bg-white px-3 py-2 text-sm text-text-secondary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50" :title="t('workflow.redo')" :aria-label="t('workflow.redo')" :disabled="!workflowStore.canRedo" @click="restoreWorkflowHistory('redo')">
           <Redo2 class="h-4 w-4" />
           <span class="hidden xl:inline">{{ t('workflow.redo') }}</span>
         </button>
