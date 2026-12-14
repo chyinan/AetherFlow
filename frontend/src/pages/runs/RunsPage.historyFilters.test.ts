@@ -858,3 +858,28 @@ it('详情和历史同时失败时，页首仍先重试冷启动详情', async (
   expect(store.historyError).toContain('分页暂不可用')
   expect(wrapper!.get('main > div > section:first-child').get('p.font-semibold').text()).toBe('运行记录加载失败')
 })
+
+it.each([true, false])('切换终态筛选不把旧页当作新查询的投影（旧页有记录：%s）', async hasOldRows => {
+  const { store } = await setup('/runs/run-1?status=SUCCESS')
+  if (!hasOldRows) store.historyRuns = []
+  const original = mocks.get.getMockImplementation()!
+  const current = deferred<unknown>()
+  let runningRequests = 0
+  mocks.get.mockImplementation((url: string, options?: { params?: RunPageQuery }) => {
+    if (url === '/workflow-instances' && options?.params?.status === 'RUNNING') {
+      runningRequests += 1
+      // 多余请求失败不能把真正的当前页成功结果替换成错误。
+      return runningRequests === 1 ? current.promise : Promise.reject(new Error('多余的投影重取失败'))
+    }
+    return original(url, options)
+  })
+  await wrapper!.get('[data-testid="history-status"]').setValue('RUNNING')
+  await apply()
+  expect(runningRequests).toBe(1)
+  current.resolve(list({ status: 'RUNNING' }))
+  await flushPromises()
+  expect(displayedIds()).toEqual(list({ status: 'RUNNING' }).items.map(run => `run-${run.id}`))
+  expect(store.historyError).toBeNull()
+  expect(store.currentRun).toMatchObject({ id: 'run-1', backendStatus: 'SUCCESS' })
+  expect(runningRequests).toBe(1)
+})
