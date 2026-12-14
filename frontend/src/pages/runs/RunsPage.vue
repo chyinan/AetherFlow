@@ -67,7 +67,8 @@ const pageError = computed(() => {
 const selectedOutsidePage = computed(() => selectedDetailReady.value && runStore.currentRun && !runStore.historyLoading && !runStore.historyError
   && !visibleRuns.value.some(run => run.id === runStore.currentRun?.id))
 let historyRequest: Promise<void> | undefined
-let confirmedHistoryKey: string | undefined
+const confirmedHistoryKey = ref<string>()
+const confirmedHistoryRequestId = ref<number>()
 let routeGeneration = 0
 let detailNavigationGeneration = 0
 const defaultSelectionReady = ref(false)
@@ -75,6 +76,7 @@ const detailFocusCleanups = new Set<() => void>()
 let active = true
 
 function requestHistoryPage() {
+  confirmedHistoryRequestId.value = undefined
   const requestKey = historyKey.value
   const workflowFilter = filters.value.workflowId || undefined
   // 数字工作流 ID 是定义 ID，精确匹配；其他取值沿用旧参数保持兼容。
@@ -87,7 +89,10 @@ function requestHistoryPage() {
   })
   const requestId = runStore.historyRequestId
   historyRequest = request.then(() => {
-    if (active && runStore.historyRequestId === requestId && !runStore.historyError) confirmedHistoryKey = requestKey
+    if (active && runStore.historyRequestId === requestId && !runStore.historyError) {
+      confirmedHistoryKey.value = requestKey
+      confirmedHistoryRequestId.value = requestId
+    }
   })
   return historyRequest
 }
@@ -420,7 +425,7 @@ async function syncRunFromRoute(runId: string | undefined, ready?: Promise<void>
   rerunTarget.value = null
   if (runId) {
     // 旧查询仍保留在 store 中，但不能为新查询确认精确 ID，也不能阻塞独立详情。
-    const sameConfirmedPage = confirmedHistoryKey === historyKey.value
+    const sameConfirmedPage = confirmedHistoryKey.value === historyKey.value
     const cold = intent === 'retry-detail' || (intent === 'select' && runStore.currentRun?.id !== runId
       && (!sameConfirmedPage || (Boolean(ready) && !runStore.historyRuns.some(run => run.id === runId))))
     coldDetailTarget.value = cold ? runId : undefined
@@ -472,12 +477,13 @@ watch(
 
 let reconciliationKey = historyKey.value
 const reconciledTerminalRuns = new Set<string>()
-watch([historyKey, historyStatusMismatches, () => runStore.historyLoading, () => runStore.historyError], ([key, mismatches, loading, error]) => {
+watch([historyKey, confirmedHistoryKey, confirmedHistoryRequestId, historyStatusMismatches, () => runStore.historyLoading, () => runStore.historyError], ([key, confirmedKey, confirmedRequestId, mismatches, loading, error]) => {
   if (key !== reconciliationKey) {
     reconciliationKey = key
     reconciledTerminalRuns.clear()
   }
-  if (!active || loading || error) return
+  // 旧页仍在缓存中时，不能把它按新筛选条件解释为投影滞后。
+  if (!active || key !== confirmedKey || confirmedRequestId !== runStore.historyRequestId || loading || error) return
   const newTerminalRuns = [...mismatches].filter(id => !reconciledTerminalRuns.has(id))
   if (newTerminalRuns.length === 0) return
   newTerminalRuns.forEach(id => reconciledTerminalRuns.add(id))
