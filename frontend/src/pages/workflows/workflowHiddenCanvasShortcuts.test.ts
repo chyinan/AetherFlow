@@ -173,6 +173,8 @@ it('重试保持旧画布不动；可见编辑器正常撤销、重做并重新�
   await flushPromises()
   expect(prompt().element.value).toBe('已保存的新提示')
   expect(shortcut(document.body)).toBe(true)
+  // 重做到保存基线后按钮为已保存；等待本次撤销的 Vue 渲染再点击保存。
+  await flushPromises()
   await save()
   expect(store.canRedo).toBe(true)
   expect(store.dirty).toBe(false)

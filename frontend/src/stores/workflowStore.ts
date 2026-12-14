@@ -49,6 +49,28 @@ function serializeEdgesWithoutSelection(edges: ReadonlyArray<WorkflowGraphEdge>)
   return JSON.stringify(edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, label: edge.label ?? '' })))
 }
 
+/** 比较编辑器保存内容；选中态、运行状态和服务端版本不是用户编辑。 */
+function savedWorkflowContent(workflow: Pick<WorkflowDefinition, 'name' | 'description' | 'projectId' | 'nodes' | 'edges'>) {
+  try {
+    return JSON.stringify({
+      name: workflow.name,
+      description: workflow.description ?? '',
+      projectId: workflow.projectId ?? null,
+      nodes: workflow.nodes.map(node => ({
+        id: node.id, type: node.type, position: node.position,
+        data: {
+          label: node.data.label, kind: node.data.kind, description: node.data.description,
+          config: node.data.config, inputs: node.data.inputs, outputs: node.data.outputs,
+        },
+      })),
+      edges: workflow.edges.map(edge => ({ id: edge.id, source: edge.source, target: edge.target, label: edge.label ?? '' })),
+    })
+  } catch {
+    // 不可序列化的草稿仍交由原保存校验处理，不能因历史比较破坏当前图。
+    return null
+  }
+}
+
 /**
  * 只有“请求可能已经落库、但响应没有回来”的失败才需要核对远端。
  * 服务端明确拒绝（校验失败、版本冲突等 4xx）时结果是确定的，不要发起核对请求。
@@ -95,7 +117,7 @@ function currentSaveQueue(owner: object): WorkflowSaveQueue {
  * 只把更大的版本号吸收为基线，否则下一次保存仍会带着旧版本冲突。
  */
 function absorbLateSaveVersion(
-  store: { workflowId: string; backendVersion: number | null },
+  store: { workflowId: string; backendVersion: number | null; savedContent: string | null },
   receipt: WorkflowDefinition,
   loadRequestAtStart: number,
 ) {
@@ -105,6 +127,8 @@ function absorbLateSaveVersion(
   if (typeof version !== 'number' || !Number.isFinite(version)) return
   if (typeof store.backendVersion === 'number' && version <= store.backendVersion) return
   store.backendVersion = version
+  // 旧请求已提交但不再拥有画布，旧内容不能继续证明当前远端已保存。
+  store.savedContent = null
 }
 
 type WorkflowGraphHistoryEntry = {
@@ -353,6 +377,7 @@ export const useWorkflowStore = defineStore('workflow', {
     nodes: cloneNodes(),
     edges: cloneEdges(),
     dirty: false,
+    savedContent: null as string | null,
     editRevision: 0,
     loading: false,
     loadingError: null as string | null,
@@ -602,6 +627,7 @@ export const useWorkflowStore = defineStore('workflow', {
       this.httpRequestConfigEdit = null
       this.editRevision += 1
       this.dirty = dirty
+      this.savedContent = dirty ? null : this.currentSavedContent()
       this.loadingError = null
       this.saving = false
       this.savingError = null
@@ -852,6 +878,7 @@ export const useWorkflowStore = defineStore('workflow', {
       this.edges = cloneEdges()
       this.editRevision += 1
       this.dirty = false
+      this.savedContent = this.currentSavedContent()
       this.loading = false
       this.loadingError = null
       this.saving = false
@@ -870,7 +897,14 @@ export const useWorkflowStore = defineStore('workflow', {
       this.edges = cloneEdges()
       this.markDirty()
     },
+    currentSavedContent() {
+      return savedWorkflowContent({
+        name: this.workflowName, description: this.workflowDescription, projectId: this.projectId ?? undefined,
+        nodes: this.nodes, edges: this.edges,
+      })
+    },
     markSaved() {
+      this.savedContent = this.currentSavedContent()
       this.dirty = false
       this.savingError = null
       this.runError = null
@@ -887,6 +921,7 @@ export const useWorkflowStore = defineStore('workflow', {
       this.nodes = restored.nodes
       this.edges = restored.edges
       this.markDirty()
+      this.dirty = this.savedContent === null || this.currentSavedContent() !== this.savedContent
       return true
     },
     redo() {
@@ -901,6 +936,7 @@ export const useWorkflowStore = defineStore('workflow', {
       this.nodes = restored.nodes
       this.edges = restored.edges
       this.markDirty()
+      this.dirty = this.savedContent === null || this.currentSavedContent() !== this.savedContent
       return true
     },
     async loadWorkflow(workflowId: string, options: { initialName?: string; isCurrent?: () => boolean } = {}): Promise<boolean> {
@@ -949,6 +985,7 @@ export const useWorkflowStore = defineStore('workflow', {
         this.httpRequestConfigEdit = null
         this.editRevision += 1
         this.dirty = Boolean(initialName)
+        this.savedContent = initialName ? null : this.currentSavedContent()
         this.savingError = null
         this.runError = null
         return true
@@ -968,6 +1005,7 @@ export const useWorkflowStore = defineStore('workflow', {
       }
     },
     discardCurrentWorkflowSave() {
+      if (this.saving || this.pendingSaveSubmission) this.savedContent = null
       // 丢弃离开会使尚未重放的旧提交失效；已发出的网络请求无法撤回。
       this.workflowSaveRequestSequence += 1
       saveQueues.delete(this)
@@ -1079,6 +1117,11 @@ export const useWorkflowStore = defineStore('workflow', {
           this.createIntent = null
         }
         this.projectId = savedWorkflow.projectId ?? this.projectId ?? null
+        this.savedContent = savedWorkflowContent({
+          ...(createIntent?.workflow ?? saveRequestWorkflow),
+          name: savedWorkflow.name,
+          projectId: savedWorkflow.projectId ?? saveRequestWorkflow.projectId,
+        })
         if (this.editRevision === savedRevision) {
           this.markSaved()
         } else {
@@ -1111,6 +1154,8 @@ export const useWorkflowStore = defineStore('workflow', {
         }
         // 响应丢失：结果不确定。只读核对远端，绝不用重载覆盖当前画布或草稿。
         this.pendingSaveSubmission = submission
+        // 请求仍可能提交；核对成功前不能用旧基线把撤销后的图标为已保存。
+        this.savedContent = null
         this.saveRecovery = {
           status: 'uncertain',
           workflowId: submission?.workflowId ?? this.workflowId,
@@ -1151,6 +1196,7 @@ export const useWorkflowStore = defineStore('workflow', {
         if (version === undefined) return false
         if (typeof this.backendVersion !== 'number' || version > this.backendVersion) {
           this.backendVersion = version
+          this.savedContent = null
         }
         return true
       } catch {
@@ -1245,6 +1291,7 @@ export const useWorkflowStore = defineStore('workflow', {
       }
       const state = classifyRemoteSaveState(submission, remote)
       if (state === 'committed') {
+        this.savedContent = submission.workflow ? savedWorkflowContent(submission.workflow) : null
         this.backendVersion = remote.version ?? this.backendVersion
         if (this.editRevision === submission.editRevision) {
           this.markSaved()
@@ -1291,6 +1338,11 @@ export const useWorkflowStore = defineStore('workflow', {
         this.backendDefinitionId = savedWorkflow.backendDefinitionId ?? submission.definitionId ?? null
         this.backendVersion = savedWorkflow.backendVersion
         this.projectId = savedWorkflow.projectId ?? this.projectId
+        this.savedContent = savedWorkflowContent({
+          ...submission.workflow,
+          name: savedWorkflow.name,
+          projectId: savedWorkflow.projectId ?? submission.workflow.projectId,
+        })
         if (this.editRevision === submission.editRevision) {
           this.markSaved()
           const message = i18n.global.t('workflow.saveRecoveryCommitted')
