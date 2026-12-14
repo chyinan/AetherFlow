@@ -667,7 +667,8 @@ function normalizeTemplateTransformConfig(config: Record<string, unknown>, nextN
     }, nextNodes)
   }
   return withNextNodes({
-    template: stringValue(config.template, '{{ arg1 }}'),
+    // 文本模板的边界空白也是输出内容；显式清空交给现有必填校验，不伪装成默认模板。
+    template: typeof config.template === 'string' ? config.template : stringValue(config.template, '{{ arg1 }}'),
     outputVariable: stringValue(config.outputVariable, 'renderedText'),
     ...(config.mapping ? { transformMode: 'text', mapping: config.mapping } : {}),
   }, nextNodes)

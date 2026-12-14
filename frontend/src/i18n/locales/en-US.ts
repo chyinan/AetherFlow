@@ -641,6 +641,7 @@ export const enUS = {
       codeExecutionUnavailableHint: 'Code is sent to a separate runtime with language, timeout, and output-size limits. If that runtime is disabled or unavailable, the node returns an explicit error; the application process never runs the code.',
       codeLanguage: 'Language',
       outputVariableName: 'Output variable name',
+      templateRequired: 'Enter a non-blank text template before saving or running.',
       templateVariablesTitle: 'Use workflow variables',
       templateVariablesHint: 'Templates can reference top-level workflow context variables directly. Only simple {syntax} replacement is supported.',
       templateSyntax: '{syntax} template',

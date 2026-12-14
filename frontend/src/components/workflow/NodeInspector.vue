@@ -349,6 +349,11 @@ const conditionNeedsValue = computed(() =>
   !['EXISTS', 'NOT_EXISTS'].includes(textConfig('operator', 'EQUALS')),
 )
 
+const textTemplateRequired = computed(() => {
+  const template = selectedNode.value?.data.config.template
+  return typeof template === 'string' && !template.trim()
+})
+
 const availableChatModels = computed(() =>
   modelStore.models.filter((model) => model.kind === 'chat' && model.status !== 'disabled'),
 )
@@ -1700,8 +1705,9 @@ onMounted(() => {
               <span>{{ t('workflow.inspector.code') }}</span>
               <span class="text-xs text-text-muted">{{ t('workflow.inspector.templateSyntax', { syntax: templateVariableSyntax }) }}</span>
             </div>
-            <textarea class="h-56 w-full resize-none bg-app-bg2 p-3 font-mono text-sm outline-none" :placeholder="defaultJinjaTemplate" data-config-field="template" :value="textConfig('template', '')" @input="handleTextInput('template', $event)" />
+            <textarea class="h-56 w-full resize-none bg-app-bg2 p-3 font-mono text-sm outline-none" :placeholder="defaultJinjaTemplate" data-config-field="template" :aria-invalid="textTemplateRequired || undefined" :aria-describedby="textTemplateRequired ? `template-required-${selectedNode.id}` : undefined" :value="textConfig('template', '')" @input="handleTextInput('template', $event)" />
           </div>
+          <p v-if="textTemplateRequired" :id="`template-required-${selectedNode.id}`" data-testid="template-required" role="alert" class="text-xs text-status-error">{{ t('workflow.inspector.templateRequired') }}</p>
           <label class="block">
             <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.outputVariableName') }}</span>
             <input class="w-full rounded-lg border border-app-border bg-white px-3 py-3 font-mono text-sm outline-none focus:border-primary" data-config-field="outputVariable" :value="textConfig('outputVariable', 'renderedText')" @input="handleTextInput('outputVariable', $event)" />
