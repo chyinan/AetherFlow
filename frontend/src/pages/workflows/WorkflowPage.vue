@@ -618,24 +618,30 @@ async function loadRouteWorkflow(workflowId: string) {
       }
     }
   }
-  if (!await restoreWorkflowRun(loadSequence, workflowId)) return false
   const selectedNodeStillExists = workflowStore.nodes.some((node) => node.id === uiStore.selectedNodeId)
   if (!selectedNodeStillExists) {
     uiStore.setSelectedNode(workflowStore.nodes[0]?.id ?? null)
   }
-  return true
+  return restoreWorkflowRun(loadSequence, workflowId)
 }
 
 async function restoreWorkflowRun(loadSequence: number, routeId: string) {
   const { workflowId, backendDefinitionId } = workflowStore
-  await runStore.selectRunForWorkflow(workflowId, backendDefinitionId)
-  if (!ownsWorkflowLoad(loadSequence, routeId) || workflowStore.workflowId !== workflowId
-    || workflowStore.backendDefinitionId !== backendDefinitionId) return false
-
-  currentWorkflowRun.value?.nodeStates.forEach((node) => {
-    workflowStore.updateNodeStatus(node.nodeId, node.status, node.durationMs)
+  const syncCurrentRun = () => {
+    if (!ownsWorkflowLoad(loadSequence, routeId) || workflowStore.workflowId !== workflowId
+      || workflowStore.backendDefinitionId !== backendDefinitionId) return false
+    currentWorkflowRun.value?.nodeStates.forEach((node) => {
+      workflowStore.updateNodeStatus(node.nodeId, node.status, node.durationMs)
+    })
+    return true
+  }
+  await runStore.selectRunForWorkflow(workflowId, backendDefinitionId, {
+    // 确认当前运行后即可编辑；归档日志和详情恢复仍按原顺序在后台完成。
+    onSelectionReady: () => {
+      if (initializingWorkflow.value && syncCurrentRun()) void finishWorkflowInitialization(routeId, loadSequence)
+    },
   })
-  return true
+  return syncCurrentRun()
 }
 
 function retryWorkflowRunLookup() {
@@ -655,7 +661,7 @@ async function retryLoadWorkflow() {
 async function finishWorkflowInitialization(workflowId: string, loadSequence: number) {
   await initialWorkflowResources
   // 初次初始化属于当前定义。离开 A 后，不让 A 未完成的请求继续挡住 B。
-  if (ownsWorkflowLoad(loadSequence, workflowId)) initializingWorkflow.value = false
+  if (initializingWorkflow.value && ownsWorkflowLoad(loadSequence, workflowId)) initializingWorkflow.value = false
 }
 
 async function finishRouteWorkflowOpen(workflowId: string, load: Promise<boolean>, subscribeWhenLoaded = false) {

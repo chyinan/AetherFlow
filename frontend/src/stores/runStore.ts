@@ -505,6 +505,8 @@ export const useRunStore = defineStore('run', {
       skipList?: boolean
       prefetchedRun?: WorkflowRun
       isColdHistoryTargetCurrent?: () => boolean
+      /** 目标已选中，可渲染持有它的界面；不表示日志或运行恢复已完成。 */
+      onSelectionReady?: () => void
     } = {}) {
       const selectionRequestId = ++this.selectionRequestId
       coldHistorySelections.delete(this)
@@ -582,6 +584,7 @@ export const useRunStore = defineStore('run', {
         // 缓存可能仅含恢复或实时事件；一次历史读取失败后，下次打开仍要读日志。
         const needsLogRead = options.refreshLogs || !cachedLogs || this.logHistoryFailuresByRunId[runId] === 'retry-on-reopen'
         const isCurrentRun = () => isCurrentSelection() && this.currentRun?.id === runId
+        options.onSelectionReady?.()
         const readSavedLogs = async () => {
           let selectedLogs = cachedLogs ?? []
           let logReadError: string | undefined
@@ -630,7 +633,7 @@ export const useRunStore = defineStore('run', {
         }
       }
     },
-    async selectRunForWorkflow(workflowId: string, definitionId?: number | null) {
+    async selectRunForWorkflow(workflowId: string, definitionId?: number | null, options: { onSelectionReady?: () => void } = {}) {
       // 工作流最近运行可能不在全局第一页，必须按工作流定向读取。
       const selectionRequestId = ++this.selectionRequestId
       const lookup = { selectionRequestId, workflowId, definitionId, loading: true }
@@ -656,7 +659,9 @@ export const useRunStore = defineStore('run', {
         return null
       }
       if (this.currentRun?.id !== run.id) {
-        await this.selectRun(run.id, { skipList: true, prefetchedRun: run })
+        await this.selectRun(run.id, { skipList: true, prefetchedRun: run, onSelectionReady: options.onSelectionReady })
+      } else {
+        options.onSelectionReady?.()
       }
       return this.currentRun
     },

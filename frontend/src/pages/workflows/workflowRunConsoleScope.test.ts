@@ -13,6 +13,7 @@ import { useFileStore } from '@/stores/fileStore'
 import { useModelStore } from '@/stores/modelStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useRunStore } from '@/stores/runStore'
+import { useUiStore } from '@/stores/uiStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import WorkflowPage from './WorkflowPage.vue'
 
@@ -27,6 +28,7 @@ let failList: Set<number>
 let failLogs: Set<number>
 let emptyList: Set<number>
 let pending: Map<number, Promise<void>>
+let pendingArchive: Map<number, Promise<void>>
 let calls: Array<{ url: string; method: string; definitionId?: number; workflowId?: string }>
 let runStatus: string
 let rejectStart: boolean
@@ -59,6 +61,7 @@ beforeEach(() => {
   failLogs = new Set()
   emptyList = new Set()
   pending = new Map()
+  pendingArchive = new Map()
   calls = []
   rejectStart = false
   failStartList = false
@@ -95,6 +98,7 @@ beforeEach(() => {
       data = { items, total: items.length }
     } else if (logs) {
       const id = Number(logs[1])
+      if (pendingArchive.has(id)) await pendingArchive.get(id)
       if (failLogs.has(id)) throw unavailable(config)
       data = [{ id: `saved-${id}`, message: `运行 ${id} 的专属归档日志`, level: 'info', occurredAt }]
     } else if (/^\/workflow\/runtime\/(observability|events)\/(901|902|903)$/.test(url)) data = url.includes('/events/') ? [] : {}
@@ -116,7 +120,7 @@ function requestsFor(definitionId: number) {
   return calls.filter(call => call.url === '/workflow-instances' && call.definitionId === definitionId)
 }
 
-async function setup(path = '/workflows/101') {
+async function setup(path = '/workflows/101', openConsole = true) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const workflow = useWorkflowStore()
@@ -138,15 +142,18 @@ async function setup(path = '/workflows/101') {
     global: { plugins: [pinia, router, i18n], stubs: { WorkflowCanvas: true, AICopilotPanel: true } },
   })
   setupResources.wrapper = wrapper
-  await vi.waitFor(() => expect(wrapper.find('[data-testid="workflow-editor"]').exists()).toBe(true))
-  await wrapper.get(`button[aria-label="${i18n.global.t('workflow.openLogs')}"]`).trigger('click')
-  return { wrapper, router, runs, workflow, panel: () => wrapper.getComponent(RunConsole) }
+  const openLogs = async () => {
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="workflow-editor"]').exists()).toBe(true))
+    await wrapper.get(`button[aria-label="${i18n.global.t('workflow.openLogs')}"]`).trigger('click')
+  }
+  if (openConsole) await openLogs()
+  return { wrapper, router, runs, workflow, openLogs, panel: () => wrapper.getComponent(RunConsole) }
 }
 
 describe('编辑器控制台只显示当前工作流的运行', () => {
   it('同一路由切换期间不把上一工作流的日志和状态当成现在的结果，随后显示真实目标', async () => {
     const { router, runs, workflow, panel } = await setup()
-    expect(panel().text()).toContain('运行 901 的专属归档日志')
+    await vi.waitFor(() => expect(panel().text()).toContain('运行 901 的专属归档日志'))
     const list = deferred()
     pending.set(102, list.promise)
     await router.push('/workflows/102')
@@ -167,7 +174,7 @@ describe('编辑器控制台只显示当前工作流的运行', () => {
   it('目标列表持续 503 时不显示旧运行的归档重试链接；原地重试只读取目标工作流', async () => {
     failLogs.add(901)
     const { router, runs, workflow, panel } = await setup()
-    expect(panel().find(warning).exists()).toBe(true)
+    await vi.waitFor(() => expect(panel().find(warning).exists()).toBe(true), { timeout: 2000 })
     expect(panel().get(historyLink).attributes('href')).toBe('/runs/run-901')
     failList.add(102)
     await router.push('/workflows/102')
@@ -287,6 +294,7 @@ describe('编辑器控制台只显示当前工作流的运行', () => {
 it('重开同一画布查询失败时保留缓存并明确重试，读到终态后解除启动阻塞', async () => {
   runStatus = 'RUNNING'
   const { wrapper, router, runs, workflow, panel } = await setup('/workflows/102')
+  await vi.waitFor(() => expect(panel().text()).toContain('运行 902 的专属归档日志'))
   await router.push('/projects')
   await flushPromises()
   runStatus = 'SUCCESS'
@@ -348,4 +356,96 @@ it('缓存运行重试中切换工作流，迟到结果不更新新画布的运�
   expect(runs.currentRun?.id).toBe('run-903')
   expect(panel().text()).not.toContain('run-902')
   expect(panel().find(retry).exists()).toBe(false)
+})
+
+describe('首次打开画布时独立读取归档日志', () => {
+  const archiveCalls = (instanceId: number) => calls.filter(call => call.url === `/workflow-instances/${instanceId}/logs`)
+
+  it('归档日志未返回时可编辑、看运行状态；迟到日志不改用户选择', async () => {
+    const archive = deferred()
+    pendingArchive.set(902, archive.promise)
+    try {
+      const { wrapper, runs, workflow, openLogs, panel } = await setup('/workflows/102', false)
+      await vi.waitFor(() => expect(archiveCalls(902)).toHaveLength(1))
+      await flushPromises()
+      expect(workflow.loading).toBe(false)
+      expect(wrapper.find('[data-testid="workflow-editor"]').exists()).toBe(true)
+      expect(runs.currentRun?.backendStatus).toBe('SUCCESS')
+      expect(useUiStore().selectedNodeId).toBe('start')
+
+      await openLogs()
+      expect(panel().text()).toContain('run-902')
+      expect(panel().text()).toContain(i18n.global.t('runs.loading'))
+      expect(panel().text()).not.toContain('运行 902 的专属归档日志')
+      useUiStore().setSelectedNode('end')
+
+      archive.resolve()
+      await vi.waitFor(() => expect(panel().text()).toContain('运行 902 的专属归档日志'))
+      expect(useUiStore().selectedNodeId).toBe('end')
+      expect(workflow.dirty).toBe(false)
+      expect(calls.filter(call => call.url === '/workflows/definitions/102')).toHaveLength(1)
+      expect(calls.every(call => call.method === 'get')).toBe(true)
+    } finally {
+      archive.resolve()
+    }
+  })
+
+  it('已有运行时禁止重复启动；切换后不接收迟到的旧归档', async () => {
+    runStatus = 'RUNNING'
+    const archive = deferred()
+    pendingArchive.set(902, archive.promise)
+    try {
+      const { wrapper, router, runs, workflow, openLogs, panel } = await setup('/workflows/102', false)
+      await vi.waitFor(() => expect(archiveCalls(902)).toHaveLength(1))
+      await flushPromises()
+      expect(wrapper.find('[data-testid="workflow-editor"]').exists()).toBe(true)
+      const runButton = wrapper.get<HTMLButtonElement>(`header button[title="${i18n.global.t('status.running')}"]`)
+      expect(runButton.element.disabled).toBe(true)
+      runButton.element.click()
+
+      runStatus = 'SUCCESS'
+      await router.push('/workflows/103')
+      await openLogs()
+      await vi.waitFor(() => expect(panel().text()).toContain('运行 903 的专属归档日志'))
+      archive.resolve()
+      await flushPromises()
+
+      expect(workflow.workflowId).toBe('103')
+      expect(runs.currentRun?.id).toBe('run-903')
+      expect(panel().text()).not.toContain('运行 902 的专属归档日志')
+      expect(calls.every(call => call.method === 'get')).toBe(true)
+    } finally {
+      archive.resolve()
+    }
+  })
+
+  it('归档读取失败不隐藏画布；只有明确点击运行才尝试派发', async () => {
+    const archive = deferred()
+    pendingArchive.set(902, archive.promise)
+    failLogs.add(902)
+    try {
+      const { wrapper, openLogs, panel } = await setup('/workflows/102', false)
+      await vi.waitFor(() => expect(archiveCalls(902)).toHaveLength(1))
+      await flushPromises()
+      expect(wrapper.find('[data-testid="workflow-editor"]').exists()).toBe(true)
+      expect(calls.every(call => call.method === 'get')).toBe(true)
+      await openLogs()
+
+      rejectStart = true
+      const start = wrapper.findAll('header button').find(button => button.text() === i18n.global.t('workflow.run'))
+      expect(start).toBeDefined()
+      await start!.trigger('click')
+      await vi.waitFor(() => expect(wrapper.text()).toContain('运行未启动'))
+      expect(calls.filter(call => call.method === 'post')).toHaveLength(1)
+      expect(archiveCalls(902)).toHaveLength(1)
+
+      archive.resolve()
+      await vi.waitFor(() => expect(panel().find(warning).exists()).toBe(true), { timeout: 2000 })
+      expect(archiveCalls(902)).toHaveLength(3)
+      expect(panel().get(historyLink).attributes('href')).toBe('/runs/run-902')
+      expect(wrapper.find('[data-testid="workflow-editor"]').exists()).toBe(true)
+    } finally {
+      archive.resolve()
+    }
+  })
 })
