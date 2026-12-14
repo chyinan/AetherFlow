@@ -548,9 +548,11 @@ function handleConfigFocus(event: Event) {
 async function locateImageConfig(field: string, nodeId: string) {
   if (selectedNode.value?.id !== nodeId) return
   const config = selectedNode.value.data.config
-  // ComfyUI 的诊断使用通用 workflow 名称，但存在非 null 执行图时不能跳到保留原图。
+  const provider = textConfig('provider').trim().toUpperCase()
+  // 放大节点缺省沿用执行端的 ComfyUI；显式其他服务不改定位。
+  const usesComfy = provider === 'COMFYUI' || (!provider && selectedKind.value === 'upscale')
   if (field === 'workflow' && ['image-generation', 'upscale'].includes(selectedKind.value)
-    && String(config.provider).toUpperCase() === 'COMFYUI' && config.workflowJson != null) field = 'workflowJson'
+    && usesComfy && config.workflowJson != null) field = 'workflowJson'
   activeTab.value = 'settings'
   const schema = dynamicConfigFields.value.find((item) => item.name === field)
   if (schema) dynamicMode.value = fieldMode(schema)
