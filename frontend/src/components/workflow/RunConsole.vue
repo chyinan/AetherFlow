@@ -24,8 +24,10 @@ const currentRun = computed(() => {
   const run = runStore.currentRun
   return run && workflowRunBelongsToWorkflow(run, workflowStore.workflowId, workflowStore.backendDefinitionId) ? run : null
 })
+const LOG_PREVIEW_LIMIT = 24
+const previewLimitedRunId = computed(() => runStore.logs.length > LOG_PREVIEW_LIMIT ? currentRun.value?.id : undefined)
 const visibleLogs = computed(() => currentRun.value
-  ? runStore.logs.slice(-24).map((log) => ({ ...log, imageFailure: log.imageFailure ?? parseImageExecutionFailure(log.message) }))
+  ? runStore.logs.slice(-LOG_PREVIEW_LIMIT).map((log) => ({ ...log, imageFailure: log.imageFailure ?? parseImageExecutionFailure(log.message) }))
   : [])
 const unavailableLogRunId = computed(() => {
   const runId = currentRun.value?.id
@@ -127,6 +129,14 @@ async function locate(nodeId: string | undefined, failure: ImageExecutionFailure
           data-testid="run-console-log-history"
           class="inline-block underline underline-offset-2"
         >{{ consoleText('openRunDetails') }}</RouterLink>
+      </div>
+      <div v-else-if="previewLimitedRunId" class="mb-2 rounded bg-white/5 px-2 py-1 text-slate-300">
+        <p data-testid="run-console-log-preview-limit">{{ consoleText('logPreviewLimit', { shown: visibleLogs.length, loaded: runStore.logs.length }) }}</p>
+        <RouterLink
+          :to="{ name: 'run-detail', params: { id: previewLimitedRunId } }"
+          data-testid="run-console-view-run-details"
+          class="inline-block underline underline-offset-2"
+        >{{ consoleText('viewRunDetails') }}</RouterLink>
       </div>
       <p v-else-if="visibleLogs.length === 0" class="rounded bg-white/5 px-2 py-1 text-slate-400">
         {{ t('runs.noLogs') }}
