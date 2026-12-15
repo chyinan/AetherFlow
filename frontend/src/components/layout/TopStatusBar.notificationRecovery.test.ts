@@ -344,6 +344,92 @@ describe('恢复入口与请求边界', () => {
     expect(doubles.mark).not.toHaveBeenCalled()
   })
 
+  it.each(['markAllRead', 'clear'] as const)('%s 操作重试等待和结束后保留通知区域焦点', async key => {
+    const store = await setup(); await toggle()
+    markFailure = key === 'markAllRead'
+    clearFailure = key === 'clear'
+    await clickAction(key)
+    const retryButton = () => [...panel()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.trim() === text('retryAction'))!
+    const firstRetry = retryButton()
+    const writing = key === 'clear' ? doubles.clear : doubles.mark
+    const failed = gate()
+    writing.mockImplementationOnce(async () => {
+      await failed.promise
+      throw Object.assign(new Error('合成操作仍未确认'), { response: { status: 422 } })
+    })
+    firstRetry.focus()
+    expect(document.activeElement).toBe(firstRetry)
+    firstRetry.click()
+    await flushPromises()
+    expect(firstRetry.isConnected).toBe(false)
+    expect.soft(document.activeElement === panel()).toBe(true)
+    failed.resolve()
+    await flushPromises()
+    const nextRetry = retryButton()
+    expect(nextRetry).toBeDefined()
+    expect.soft(document.activeElement === nextRetry).toBe(true)
+    markFailure = false; clearFailure = false
+    nextRetry.click()
+    await flushPromises()
+    expect(writing).toHaveBeenCalledTimes(3)
+    expect(store.unreadNotificationCount).toBe(0)
+    expect(titles()).toHaveLength(key === 'clear' ? 0 : 2)
+    expect.soft(document.activeElement === panel()).toBe(true)
+  })
+
+  it('操作重试等待中关闭并重开后，旧回执不抢新面板焦点', async () => {
+    await setup(); await toggle()
+    markFailure = true
+    await clickAction('markAllRead')
+    const oldPanel = panel()!
+    const retry = [...oldPanel.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.trim() === text('retryAction'))!
+    const waiting = gate()
+    doubles.mark.mockImplementationOnce(async () => {
+      await waiting.promise
+      throw Object.assign(new Error('合成操作失败'), { response: { status: 422 } })
+    })
+    retry.focus()
+    retry.click()
+    await flushPromises()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(panel()).toBeNull()
+    const bell = wrapper!.get<HTMLButtonElement>('[aria-controls="notification-panel"]').element
+    expect(document.activeElement).toBe(bell)
+    await toggle()
+    expect(panel()).not.toBe(oldPanel)
+    expect(document.activeElement).toBe(panel())
+    waiting.resolve()
+    await flushPromises()
+    expect(panelText()).toContain(text('markReadFailed'))
+    expect(document.activeElement).toBe(panel())
+  })
+
+  it('操作重试等待中主动将焦点移到通知铃铛后不被回执打断', async () => {
+    await setup(); await toggle()
+    clearFailure = true
+    await clickAction('clear')
+    const retry = [...panel()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.trim() === text('retryAction'))!
+    const waiting = gate()
+    doubles.clear.mockImplementationOnce(async () => {
+      await waiting.promise
+      throw Object.assign(new Error('合成操作仍失败'), { response: { status: 422 } })
+    })
+    retry.focus()
+    retry.click()
+    await flushPromises()
+    const bell = wrapper!.get<HTMLButtonElement>('[aria-controls="notification-panel"]').element
+    bell.focus()
+    expect(document.activeElement).toBe(bell)
+    waiting.resolve()
+    await flushPromises()
+    expect(panelText()).toContain(text('clearFailed'))
+    expect(document.activeElement).toBe(bell)
+  })
+
   it('清空明确失败后原动作重试只再次派发清空', async () => {
     await setup(); await toggle(); clearFailure = true; await clickAction('clear')
     expect(titles()).toHaveLength(2)

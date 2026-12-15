@@ -20,6 +20,7 @@ const showNotifications = ref(false)
 const notificationTrigger = ref<HTMLButtonElement | null>(null)
 const notificationPanel = ref<HTMLElement | null>(null)
 const notificationRetryButton = ref<HTMLButtonElement | null>(null)
+const notificationActionRetryButton = ref<HTMLButtonElement | null>(null)
 
 const notificationItems = computed(() => uiStore.notifications.slice(0, 20))
 const unreadNotificationCount = computed(() => uiStore.unreadNotificationCount)
@@ -35,19 +36,21 @@ async function openNotifications() {
   }
 }
 
-async function retryNotificationHistory() {
+async function retryNotifications(kind: 'history' | 'action') {
   const panel = notificationPanel.value
-  const retryButton = notificationRetryButton.value
+  const currentRetry = kind === 'history' ? notificationRetryButton : notificationActionRetryButton
+  const retryButton = currentRetry.value
   const retryHadFocus = panel && retryButton && document.activeElement === retryButton
-  // 加载态会移除重试按钮，先把焦点交给仍打开的通知区域。
+  // 读取或者写入等待会移除对应的重试按钮，先把焦点交给仍打开的通知区域。
   if (retryHadFocus) panel.focus({ preventScroll: true })
 
-  await uiStore.loadNotificationMessages()
+  if (kind === 'history') await uiStore.loadNotificationMessages()
+  else await uiStore.retryNotificationMutation()
   if (!retryHadFocus) return
   await nextTick()
   // 再次失败时可直接重试，但不要打断已离开的用户或重新打开的面板。
   if (notificationPanel.value === panel && document.activeElement === panel) {
-    notificationRetryButton.value?.focus({ preventScroll: true })
+    currentRetry.value?.focus({ preventScroll: true })
   }
 }
 
@@ -159,7 +162,7 @@ onBeforeUnmount(() => {
             </p>
             <div v-if="uiStore.notificationMutationError" role="alert" class="rounded-md border border-status-error/30 p-3 text-sm text-status-error">
               <p>{{ t(uiStore.notificationMutationError === 'clear' ? 'notifications.clearFailed' : 'notifications.markReadFailed') }}</p>
-              <button type="button" :disabled="Boolean(uiStore.notificationMutation)" class="mt-2 font-medium underline disabled:cursor-wait disabled:opacity-50" @click="uiStore.retryNotificationMutation()">
+              <button ref="notificationActionRetryButton" type="button" :disabled="Boolean(uiStore.notificationMutation)" class="mt-2 font-medium underline disabled:cursor-wait disabled:opacity-50" @click="retryNotifications('action')">
                 {{ t('notifications.retryAction') }}
               </button>
             </div>
@@ -168,7 +171,7 @@ onBeforeUnmount(() => {
             </p>
             <div v-else-if="uiStore.notificationLoadError" role="alert" class="rounded-md border border-status-error/30 p-3 text-sm text-status-error">
               <p>{{ t('notifications.loadFailed') }}</p>
-              <button ref="notificationRetryButton" type="button" :disabled="Boolean(uiStore.notificationMutation)" class="mt-2 font-medium underline disabled:cursor-wait disabled:opacity-50" @click="retryNotificationHistory">
+              <button ref="notificationRetryButton" type="button" :disabled="Boolean(uiStore.notificationMutation)" class="mt-2 font-medium underline disabled:cursor-wait disabled:opacity-50" @click="retryNotifications('history')">
                 {{ t('notifications.retryLoad') }}
               </button>
             </div>
