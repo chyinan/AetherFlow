@@ -559,6 +559,8 @@ export const jaJP = {
       generatedFiles: 'エージェント生成ファイル',
       generatedJson: 'エージェント生成 JSON',
       inputVariable: '入力変数',
+      parameterExtractorFixedInput: '固定入力テキスト',
+      parameterExtractorInputHint: '固定テキストが優先されます。入力変数を使うには、固定テキストを空欄にしてください。',
       sourceLanguage: 'ソース言語',
       targetLanguage: 'ターゲット言語',
       questionUnderstandHint: 'ランタイムは入力変数をモデルに渡し、意図・エンティティ・言語を構造化して返します。',
