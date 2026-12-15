@@ -113,6 +113,7 @@ const modelCatalogSelect = ref<HTMLSelectElement | null>(null)
 const emit = defineEmits<{
   openCopilot: []
   openLogs: []
+  openConnectionWizard: []
 }>()
 
 const iconMap: Record<WorkflowNodeKind, Component> = {
@@ -1084,6 +1085,7 @@ onMounted(() => {
             @locate-config="locateImageConfig"
             @update-config="updateConfig"
             @saved="workflowStore.loadNodeTemplates()"
+            @wizard-opened="emit('openConnectionWizard')"
           />
           <ImageInputPicker
             v-if="selectedKind === 'upscale' || textConfig('mode', 'txt2img') === 'img2img' || textConfig('sourceImage', '') || textConfig('sourceImageVariable', '') || hasComfySourceBinding(selectedNode.data.config)"
