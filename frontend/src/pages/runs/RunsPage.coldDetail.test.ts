@@ -580,3 +580,89 @@ it('等待中的本页关键词导航获准后，默认项使用新关键词而�
   expect.soft(router.currentRoute.value.query).toMatchObject({ status: 'RUNNING', q: '其他记录' })
   expect(count(list)).toBe(1)
 })
+
+it.each(['apply', 'clear'] as const)('已加载的无匹配列表通过 %s 恢复匹配时打开当前首条，保留前进后退', async action => {
+  overrides[list] = () => page(dto(1, '午间转录'), dto(2, '晚间字幕'))
+  const { router, run } = await setup('/runs?page=1&pageSize=50&q=没有匹配')
+  expect(wrapper!.findAll('[data-testid="history-run"]')).toHaveLength(0)
+  expect(router.currentRoute.value.name).toBe('runs')
+
+  if (action === 'apply') {
+    await wrapper!.get('[data-testid="history-search"]').setValue('晚间')
+    await wrapper!.get('[data-testid="history-filters"]').trigger('submit')
+  } else {
+    await wrapper!.get('[data-testid="history-clear"]').trigger('click')
+  }
+  await flushPromises()
+
+  const wanted = action === 'apply' ? 'run-2' : 'run-1'
+  expect.soft(router.currentRoute.value.path).toBe(`/runs/${wanted}`)
+  expect.soft(run.currentRun?.id).toBe(wanted)
+  expect.soft(wrapper!.get('[data-testid="history-run"]').attributes('aria-current')).toBe('true')
+  expect.soft(router.currentRoute.value.query.pageSize).toBe('50')
+  expect.soft(count(list)).toBe(1)
+
+  router.back()
+  await flushPromises()
+  expect.soft(router.currentRoute.value.name).toBe('runs')
+  expect.soft(router.currentRoute.value.query.q).toBe('没有匹配')
+  expect.soft(wrapper!.findAll('[data-testid="history-run"]')).toHaveLength(0)
+  router.forward()
+  await flushPromises()
+  expect.soft(router.currentRoute.value.path).toBe(`/runs/${wanted}`)
+  expect(count(list)).toBe(1)
+})
+
+it('已经选择运行时，改为不含它的匹配词仍保留独立详情', async () => {
+  overrides[list] = () => page(dto(1, '午间转录'), dto(2, '晚间字幕'))
+  const { router, run } = await setup('/runs/run-1?page=1&q=午间')
+  await wrapper!.get('[data-testid="history-search"]').setValue('晚间')
+  await wrapper!.get('[data-testid="history-filters"]').trigger('submit')
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/runs/run-1')
+  expect(run.currentRun?.id).toBe('run-1')
+  expect(wrapper!.get('[data-testid="history-run-id"]').text()).toBe('run-2')
+  expect(wrapper!.find('[data-testid="history-outside"]').exists()).toBe(true)
+  expect(count(list)).toBe(1)
+})
+
+it('暖页关键词恢复时，仍不让迟到的默认项抢占之后明确打开的运行', async () => {
+  const navigation = hold<boolean>()
+  const defaultAttempt = vi.fn(() => navigation.response)
+  overrides[list] = () => page(dto(1, '午间转录'), dto(2, '晚间字幕'))
+  const { router, run } = await setup('/runs?page=1&q=没有匹配', appRouter => {
+    appRouter.beforeEach(to => to.params.id === 'run-2' ? defaultAttempt() : true)
+  })
+
+  await wrapper!.get('[data-testid="history-search"]').setValue('晚间')
+  await wrapper!.get('[data-testid="history-filters"]').trigger('submit')
+  await flushPromises()
+  expect.soft(defaultAttempt).toHaveBeenCalledTimes(1)
+  expect(router.currentRoute.value.name).toBe('runs')
+
+  await openId(42)
+  navigation.resolve(true)
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/runs/run-42')
+  expect(router.currentRoute.value.query.q).toBe('晚间')
+  expect(run.currentRun?.id).toBe('run-42')
+  expect(count(logs(2))).toBe(0)
+  expect(count(list)).toBe(1)
+})
+
+it('暖页关键词改后仍无匹配时，不额外清理运行状态或重读分页', async () => {
+  overrides[list] = () => page(dto(1, '午间转录'), dto(2, '晚间字幕'))
+  const { router, run } = await setup('/runs?page=1&q=没有匹配')
+  const clearCurrentRun = vi.spyOn(run, 'clearCurrentRun')
+  try {
+    await wrapper!.get('[data-testid="history-search"]').setValue('仍然不存在')
+    await wrapper!.get('[data-testid="history-filters"]').trigger('submit')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('runs')
+    expect(wrapper!.findAll('[data-testid="history-run"]')).toHaveLength(0)
+    expect(clearCurrentRun).not.toHaveBeenCalled()
+    expect(count(list)).toBe(1)
+  } finally {
+    clearCurrentRun.mockRestore()
+  }
+})
