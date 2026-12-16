@@ -595,6 +595,7 @@ export const zhCN = {
       },
       submissionMethod: '提交方式',
       submissionMethodHint: '选择人工审批请求发送到哪里。',
+      humanMethodRequired: '至少保留一种通知方式。先启用另一种方式，再关闭当前方式。',
       webappMethod: '应用内审批',
       webappHint: '在 AetherFlow Web 应用的审批界面中展示，适合登录用户处理。',
       telegramHint: '通过 Telegram Bot 向审批人发送处理请求。',

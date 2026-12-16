@@ -589,6 +589,7 @@ export const enUS = {
       },
       submissionMethod: 'Submission method',
       submissionMethodHint: 'Choose where human approval requests are delivered.',
+      humanMethodRequired: 'Keep at least one delivery method. Enable another method before turning off the current one.',
       webappMethod: 'In-app approval',
       webappHint: 'Show the request in the AetherFlow web approval view for signed-in users.',
       telegramHint: 'Send the approval request through a Telegram Bot.',
