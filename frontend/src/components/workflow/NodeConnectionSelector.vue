@@ -27,6 +27,7 @@ const listError = computed(() => loadError.value ? errorMessage(loadError.value)
 const selectedProbe = ref<NodeConnectionProbe | null>(null)
 const selectedError = ref('')
 const probing = ref(false)
+const refreshBusy = computed(() => probing.value || loading.value)
 const open = ref(false)
 const editingId = ref<string | null>(null)
 const form = reactive({ name: '', provider: 'COMFYUI' as ImageConnectionProvider, baseUrl: '' })
@@ -154,7 +155,7 @@ function finishSelectedProbe() {
   if (!anchor) return
   void nextTick(() => {
     const retry = refreshButton.value
-    if (alive && !open.value && sequence === selectedSequence && document.activeElement === anchor && retry && !retry.disabled) {
+    if (alive && !open.value && sequence === selectedSequence && document.activeElement === anchor && retry && !refreshBusy.value) {
       retry.focus({ preventScroll: true })
     }
   })
@@ -337,6 +338,15 @@ function loadConnections(shared = false) {
   // 挂载恰好赶上共享读取发布时，已有目录可直接用，不必等待下一次就绪变化。
   if (ready.value) void refreshSelected()
 }
+function guardRefreshActivation(event: KeyboardEvent) {
+  // 请求还未结束或按键仍在重复时，不触发原生按钮的点击动作。
+  if (refreshBusy.value || event.repeat) event.preventDefault()
+}
+function refreshConnection() {
+  // 与键盘处理分开防重：指针点击及已排队的点击也不能重启目录读取。
+  if (!alive || refreshBusy.value) return
+  loadConnections()
+}
 function chooseConnection(event: Event) {
   const id = (event.target as HTMLSelectElement).value
   close()
@@ -416,7 +426,7 @@ onBeforeUnmount(() => { alive = false; selectedSequence += 1; close(false) })
     <div class="flex flex-wrap gap-2">
       <button data-testid="add-connection" type="button" class="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50" :disabled="saving" @click="showWizard()">{{ t('add') }}</button>
       <button v-if="selectedConnection && !selectedConnection.readOnly" data-testid="edit-connection" type="button" class="rounded-lg border border-app-border bg-white px-3 py-2 text-xs disabled:opacity-50" :disabled="saving" @click="showWizard(selectedConnection)">{{ t('edit') }}</button>
-      <button ref="refreshButton" data-testid="refresh-connection" type="button" class="rounded-lg border border-app-border bg-white px-3 py-2 text-xs disabled:opacity-50" :disabled="probing || loading" @click="loadConnections()">{{ probing ? t('testing') : t('refresh') }}</button>
+      <button ref="refreshButton" data-testid="refresh-connection" type="button" class="rounded-lg border border-app-border bg-white px-3 py-2 text-xs aria-disabled:opacity-50" :aria-disabled="refreshBusy ? 'true' : undefined" @keydown.enter.space="guardRefreshActivation" @click="refreshConnection">{{ probing ? t('testing') : t('refresh') }}</button>
       <button v-if="probing" ref="cancelProbeButton" data-testid="cancel-current-test" type="button" class="rounded-lg border border-app-border bg-white px-3 py-2 text-xs" @click="cancelSelectedProbe">{{ t('cancelTest') }}</button>
     </div>
     <p v-if="loading" role="status" class="text-xs text-text-muted">{{ t('loading') }}</p>
