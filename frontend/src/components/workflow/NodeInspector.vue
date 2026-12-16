@@ -104,6 +104,8 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const activeTab = ref<'settings' | 'lastRun'>('settings')
 const dynamicMode = ref<'basic' | 'advanced'>('basic')
 const retrievalSettingsExpanded = ref(false)
+const knowledgeDatasetRead = ref<'idle' | 'loading' | 'failed' | 'retrying' | 'ready'>('idle')
+const knowledgeDatasetLoading = computed(() => knowledgeDatasetRead.value === 'loading' || knowledgeDatasetRead.value === 'retrying')
 const privateNodeCatalog = ref<WorkflowNodeCatalogItem[] | null>(null)
 const nodeCatalog = computed(() => workflowStore.nodeCatalog ?? privateNodeCatalog.value ?? [])
 const structuredConfigDraft = ref<Record<string, string>>({})
@@ -968,6 +970,23 @@ async function handleInputFileUpload(event: Event) {
   }
 }
 
+async function readKnowledgeDatasets(event?: MouseEvent) {
+  if (knowledgeDatasetLoading.value) return
+  const retryButton = event?.currentTarget
+  knowledgeDatasetRead.value = event ? 'retrying' : 'loading'
+  try {
+    await difyStore.refreshDatasets()
+  } catch {
+    knowledgeDatasetRead.value = 'failed'
+    return
+  }
+  // 只在重试仍持有焦点时，留在同一个知识库选择区域。
+  if (retryButton instanceof HTMLButtonElement && document.activeElement === retryButton) {
+    retryButton.closest<HTMLElement>('[data-knowledge-dataset-picker]')?.focus({ preventScroll: true })
+  }
+  knowledgeDatasetRead.value = 'ready'
+}
+
 function openKnowledgePage() {
   void router.push({ name: 'knowledge' })
 }
@@ -985,7 +1004,7 @@ watch(selectedNode, (node) => {
 
 onMounted(() => {
   void modelStore.loadModels()
-  void difyStore.refreshDatasets()
+  void readKnowledgeDatasets()
   void getNodeCatalog()
     .then((items) => {
       privateNodeCatalog.value = items
@@ -1353,7 +1372,7 @@ onMounted(() => {
             <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.queryVariable') }}</span>
             <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.setVariable')" data-config-field="queryVariable" :value="textConfig('queryVariable', 'question')" @input="handleTextInput('queryVariable', $event)" />
           </label>
-          <div>
+          <div data-knowledge-dataset-picker tabindex="-1" class="rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
             <div class="mb-2 flex items-center justify-between">
               <span class="text-sm font-semibold text-text-primary">{{ t('workflow.inspector.knowledgeBase') }} <span class="text-status-error">*</span></span>
               <div class="flex items-center gap-3">
@@ -1375,7 +1394,9 @@ onMounted(() => {
             </div>
             <select
               v-if="knowledgeDatasets.length > 0"
+              data-knowledge-datasets
               class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm font-medium text-text-primary outline-none focus:border-primary"
+              :aria-label="t('workflow.inspector.knowledgeBase')"
               :value="textConfig('datasetId', '')"
               @change="handleTextInput('datasetId', $event)"
             >
@@ -1384,12 +1405,22 @@ onMounted(() => {
                 {{ knowledgeDatasetLabel(dataset) }}
               </option>
             </select>
-            <button v-else type="button" class="w-full rounded-lg border border-dashed border-app-border bg-app-bg2 px-3 py-5 text-sm font-medium text-text-muted hover:border-primary/50 hover:text-primary" @click="openKnowledgePage">
+            <button v-else-if="knowledgeDatasetRead === 'ready'" type="button" class="w-full rounded-lg border border-dashed border-app-border bg-app-bg2 px-3 py-5 text-sm font-medium text-text-muted hover:border-primary/50 hover:text-primary" @click="openKnowledgePage">
               {{ t('workflow.inspector.clickAddKnowledge') }}
             </button>
             <p v-if="selectedKnowledgeDataset" class="mt-2 text-xs leading-5 text-text-secondary">
               {{ selectedKnowledgeDataset.description || selectedKnowledgeDataset.retrievalMode }}
             </p>
+            <p v-if="knowledgeDatasetLoading" data-knowledge-dataset-status class="mt-2 text-xs text-text-muted" role="status">{{ t('common.loading') }}</p>
+            <p v-else-if="knowledgeDatasetRead === 'failed'" data-knowledge-dataset-status class="mt-2 text-xs text-status-error" role="alert">{{ t('workflow.inspector.knowledgeDatasetsLoadFailed') }}</p>
+            <button
+              v-if="knowledgeDatasetRead === 'failed' || knowledgeDatasetRead === 'retrying'"
+              type="button"
+              data-action="retry-knowledge-datasets"
+              :aria-disabled="knowledgeDatasetLoading || undefined"
+              class="mt-2 rounded-lg border border-app-border px-3 py-2 text-xs text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 aria-disabled:opacity-50"
+              @click="readKnowledgeDatasets"
+            >{{ t('common.retry') }}</button>
           </div>
           <div v-if="retrievalSettingsExpanded" class="space-y-4 rounded-lg border border-app-border bg-app-bg2 p-4">
             <label class="block">
