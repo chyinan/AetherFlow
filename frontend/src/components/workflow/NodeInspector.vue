@@ -70,6 +70,7 @@ import { useWorkflowStore } from '@/stores/workflowStore'
 import type { WorkflowNodeKind } from '@/types/workflow'
 import { workflowRequiresFileInput } from '@/utils/workflowInputRequirements'
 import { workflowRunBelongsToWorkflow } from '@/utils/workflowRunState'
+import { variableAggregateInputs } from '@/utils/workflowNodeConfig'
 import { SUPPORTED_KNOWLEDGE_FILE_EXTENSIONS } from '@/utils/knowledgeFileSupport'
 
 type ConfigValue = unknown
@@ -605,6 +606,20 @@ function boolConfig(key: string, fallback = false) {
 
 function handleTextInput(key: string, event: Event) {
   updateConfig(key, (event.target as HTMLInputElement | HTMLTextAreaElement).value)
+}
+
+const variableAggregateDraft = computed(() => variableAggregateInputs(selectedNode.value?.data.config ?? {}).draft)
+
+function handleVariableAggregateInputs(event: Event) {
+  const node = selectedNode.value
+  if (node?.data.kind !== 'variable-aggregate') return
+  const config = ensureSelectedNodeConfig()
+  if (!config) return
+  // 显式编辑列表即替换旧的单变量来源，清空时也不恢复隐藏字段。两项进入同一撤销记录。
+  workflowStore.updateNodeConfigValues(node.id, {
+    variables: (event.target as HTMLInputElement).value,
+    ...(Object.hasOwn(config, 'variable') ? { variable: '' } : {}),
+  })
 }
 
 function variableAssignerValue() {
@@ -1799,7 +1814,7 @@ onMounted(() => {
         <section v-else-if="selectedKind === 'variable-aggregate'" class="space-y-5 p-5">
           <label class="block">
             <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.inputVariables') }}</span>
-            <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.inputVariablesPlaceholder')" data-config-field="variables" :value="textConfig('variables', 'left,right')" @input="handleTextInput('variables', $event)" />
+            <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.inputVariablesPlaceholder')" data-config-field="variables" :value="variableAggregateDraft" @input="handleVariableAggregateInputs" />
             <p class="mt-2 text-xs leading-5 text-text-muted">{{ t('workflow.inspector.inputVariablesHint') }}</p>
           </label>
           <label class="block">
