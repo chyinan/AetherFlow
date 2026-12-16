@@ -494,6 +494,9 @@ export const jaJP = {
       else: 'ELSE',
       conditionMatched: '一致 → {branch}',
       conditionUnmatched: '不一致 → {branch}',
+      loopSaveSummary: 'ループ本体 {steps} ステップ · 保存時は最大 {limit} 回',
+      iterationSaveSummary: 'ループ本体 {steps} ステップ · 保存時は最大 {limit} 件',
+      iterationSaveConcurrency: '保存時の同時待機数 ≤ {limit}',
     },
     inspector: {
       addDescription: '説明を追加...',

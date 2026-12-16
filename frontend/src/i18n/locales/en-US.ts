@@ -492,6 +492,9 @@ export const enUS = {
       else: 'ELSE',
       conditionMatched: 'Matched → {branch}',
       conditionUnmatched: 'Unmatched → {branch}',
+      loopSaveSummary: 'Loop body: {steps} steps · Up to {limit} rounds on save',
+      iterationSaveSummary: 'Loop body: {steps} steps · Up to {limit} items on save',
+      iterationSaveConcurrency: 'Concurrent tasks on save: ≤ {limit}',
     },
     inspector: {
       addDescription: 'Add description...',

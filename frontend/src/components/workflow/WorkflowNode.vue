@@ -30,6 +30,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 
+import { normalizeIterationConcurrency, normalizeLoopMaxIterations } from '@/api/mappers/workflowMapper'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import type { WorkflowNodeData, WorkflowNodeKind } from '@/types/workflow'
 import { workflowNodeLabel } from '@/utils/workflowNodeLabel'
@@ -98,11 +99,17 @@ const nodeRows = computed(() => {
   switch (props.data.kind) {
     case 'iteration':
     case 'loop': {
+      const kind = props.data.kind
       const body = Array.isArray(props.data.config.bodyNodes) ? props.data.config.bodyNodes : []
       const labels = body.slice(0, 3).map((node: Record<string, unknown>, index: number) => `${index + 1}. ${String(node.displayName ?? node.nodeType ?? '步骤')}`)
       return [
-        `循环体 ${body.length} 步 · 最多 ${String(props.data.config.maxIterations ?? 100)} ${props.data.kind === 'iteration' ? '项' : '轮'}`,
-        ...(props.data.kind === 'iteration' ? [`同时等待 ≤ ${String(props.data.config.concurrency ?? 1)}`] : []),
+        t(kind === 'iteration' ? 'workflow.nodeCard.iterationSaveSummary' : 'workflow.nodeCard.loopSaveSummary', {
+          steps: body.length,
+          limit: normalizeLoopMaxIterations(kind, props.data.config.maxIterations),
+        }),
+        ...(kind === 'iteration'
+          ? [t('workflow.nodeCard.iterationSaveConcurrency', { limit: normalizeIterationConcurrency(props.data.config.concurrency) })]
+          : []),
         ...labels,
         ...(body.length > 3 ? [`另 ${body.length - 3} 步…`] : []),
       ]

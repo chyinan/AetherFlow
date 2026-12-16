@@ -498,6 +498,9 @@ export const zhCN = {
       else: 'ELSE',
       conditionMatched: '成立 → {branch}',
       conditionUnmatched: '不成立 → {branch}',
+      loopSaveSummary: '循环体 {steps} 步 · 保存时最多 {limit} 轮',
+      iterationSaveSummary: '循环体 {steps} 步 · 保存时最多 {limit} 项',
+      iterationSaveConcurrency: '保存时同时等待 ≤ {limit}',
     },
     inspector: {
       addDescription: '添加描述...',
