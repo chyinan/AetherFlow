@@ -498,6 +498,8 @@ export const enUS = {
       settings: 'Settings',
       lastRun: 'Last run',
       lastRunHint: 'Shows the latest execution status for the selected node.',
+      cachedRunChecking: 'Checking for the latest run. Showing the last loaded result for now.',
+      cachedRunCheckFailed: 'Could not confirm the latest run. The node status, duration and result below may be out of date.',
       runStatus: 'Run status',
       runResult: 'Run result',
       noRunResult: 'No run result yet',

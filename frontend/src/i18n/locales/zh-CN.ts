@@ -504,6 +504,8 @@ export const zhCN = {
       settings: '设置',
       lastRun: '上次运行',
       lastRunHint: '展示当前节点最近一次执行状态。',
+      cachedRunChecking: '正在读取最近运行，暂时显示上次取得的结果。',
+      cachedRunCheckFailed: '无法确认最近运行。下方的节点状态、耗时和结果可能已过期。',
       runStatus: '运行状态',
       runResult: '运行结果',
       noRunResult: '暂无运行结果',
