@@ -365,11 +365,18 @@ function applyConversationHistory(history: CopilotMessage[]) {
   applyConversationHistoryMode(history)
 }
 
+// 按持久化会话保存当前标签页的取消记录，首次保存工作流不会换掉这条记录。
+function cancelledPlanSessionKey(conversationId: string): string {
+  return `${conversationSessionKey(undefined)}:cancelled-plan:${conversationId}`
+}
+
 function applyConversationHistoryMode(history: CopilotMessage[]) {
   const planMessage = [...history].reverse().find((message) => message.role === 'assistant' && message.plan)
   if (planMessage) enterPlannerMode()
   else plannerMode.value = false
-  if (planMessage?.plan?.status === 'READY') {
+  cancelledPlanMessageId.value = planMessage && conversationId.value
+    ? readConversationSelection(cancelledPlanSessionKey(conversationId.value)) : null
+  if (planMessage?.plan?.status === 'READY' && planMessage.id !== cancelledPlanMessageId.value) {
     void preparePlanPreview(planMessage)
   } else {
     planPreview.value = null
@@ -1236,7 +1243,7 @@ async function sendWorkflowPlan(value = prompt.value, options: Pick<SendPromptOp
   }
 }
 
-function cancelWorkflowPlan() {
+function cancelWorkflowPlan(rememberDismissal = false) {
   const messageId = planPreview.value?.messageId ?? plannerPendingMessageId.value
   if (messageId) {
     const index = messages.value.findIndex((message) => message.id === messageId)
@@ -1247,6 +1254,10 @@ function cancelWorkflowPlan() {
       }
       if (messages.value[index].plan) {
         cancelledPlanMessageId.value = messageId
+        // 明确取消已收到的方案才有可恢复的 ID；仅关闭面板或切换模式不会记录。
+        if (rememberDismissal && conversationId.value) {
+          writeConversationSelection(cancelledPlanSessionKey(conversationId.value), messageId)
+        }
       }
     }
   }
@@ -1802,7 +1813,7 @@ onMounted(() => {
           v-if="plannerController"
           type="button"
           class="mt-2 rounded-md border border-app-border px-2.5 py-1.5 text-xs text-text-secondary transition hover:bg-app-muted"
-          @click="cancelWorkflowPlan"
+          @click="cancelWorkflowPlan(true)"
         >
           {{ t('copilot.planner.cancel') }}
         </button>
