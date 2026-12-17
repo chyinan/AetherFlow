@@ -39,8 +39,16 @@ vi.mock('@/services/api/copilotApi', () => ({ copilotApi }))
 vi.mock('@/services/api/modelApi', () => ({ modelApi }))
 
 const NodeInspectorCopilotLauncher = {
-  template: '<button type="button" data-testid="open-copilot" @click="$emit(\'open-copilot\')">打开 Copilot</button>',
-  emits: ['open-copilot'],
+  template: `<div>
+    <button type="button" data-testid="open-copilot" @click="$emit('open-copilot')">打开 Copilot</button>
+    <button type="button" data-testid="open-logs" @click="$emit('open-logs')">查看运行日志</button>
+  </div>`,
+  emits: ['open-copilot', 'open-logs'],
+}
+
+const RunConsoleSwitch = {
+  template: '<button type="button" data-testid="close-logs" @click="$emit(\'close\')">关闭运行日志</button>',
+  emits: ['close'],
 }
 
 function deferred<T>() {
@@ -122,7 +130,7 @@ async function setup(path = '/workflows/101?projectId=11', withRealCopilot = fal
     teleport: true,
     WorkflowCanvas: true,
     NodeInspector: withRealCopilot ? NodeInspectorCopilotLauncher : true,
-    RunConsole: true,
+    RunConsole: withRealCopilot ? RunConsoleSwitch : true,
     RunNodeRecoveryBanner: true,
   }
   if (!withRealCopilot) stubs.AICopilotPanel = true
@@ -1020,6 +1028,77 @@ describe('工作流编辑页恢复 Copilot 时保留本次选择的规划模型'
     const panel = await openPanel()
     expect(panel.get<HTMLSelectElement>('form select').element.value).toBe('catalog-local')
     expect(copilotApi.planWorkflow).toHaveBeenCalledTimes(1)
+  })
+})
+
+
+describe('编辑器 Copilot 未发送输入的面板连续性', () => {
+  const rawDraft = '  先核对失败节点 \n再补一行详情。  '
+
+  async function openComposerPanel() {
+    await wrapper!.get('[data-testid="open-copilot"]').trigger('click')
+    await flushPromises()
+    return wrapper!.getComponent(AICopilotPanel)
+  }
+
+  async function hideComposerPanel(panel: Awaited<ReturnType<typeof openComposerPanel>>) {
+    await panel.findAll('button').find(button => button.attributes('title') === i18n.global.t('copilot.close'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper!.findComponent(AICopilotPanel).exists()).toBe(false)
+  }
+
+  it('原样保留同一工作流的多行输入，关闭看日志再返回不会自动发送', async () => {
+    await setup('/workflows/101?projectId=11', true, document.body)
+    const panel = await openComposerPanel()
+    const originalComposer = panel.get<HTMLTextAreaElement>('form textarea')
+    await originalComposer.setValue(rawDraft)
+    await hideComposerPanel(panel)
+    expect(originalComposer.element.isConnected).toBe(false)
+
+    await wrapper!.get('[data-testid="open-logs"]').trigger('click')
+    await wrapper!.get('[data-testid="close-logs"]').trigger('click')
+    const reopened = await openComposerPanel()
+    const composer = reopened.get<HTMLTextAreaElement>('form textarea')
+    expect(composer.element).not.toBe(originalComposer.element)
+    expect(composer.element.value).toBe(rawDraft)
+    expect(copilotApi.stream).not.toHaveBeenCalled()
+    expect(copilotApi.planWorkflow).not.toHaveBeenCalled()
+    expect(copilotApi.editCanvas).not.toHaveBeenCalled()
+  })
+
+  it('切换工作流或主动新对话后不恢复旧输入', async () => {
+    const { router } = await setup('/workflows/101?projectId=11', true, document.body)
+    let panel = await openComposerPanel()
+    await panel.get('form textarea').setValue(rawDraft)
+    await hideComposerPanel(panel)
+
+    await router.push('/workflows/102?projectId=11')
+    await flushPromises()
+    panel = await openComposerPanel()
+    expect(panel.get<HTMLTextAreaElement>('form textarea').element.value).toBe('')
+    await panel.get('form textarea').setValue('另一段还未发送的文字')
+    await panel.findAll('button').find(button => button.text() === i18n.global.t('copilot.newConversation'))!.trigger('click')
+    expect(panel.get<HTMLTextAreaElement>('form textarea').element.value).toBe('')
+    await hideComposerPanel(panel)
+    expect((await openComposerPanel()).get<HTMLTextAreaElement>('form textarea').element.value).toBe('')
+  })
+
+  it('发送后的失败提示保留原语义，不把已发出的文字恢复成草稿', async () => {
+    await setup('/workflows/101?projectId=11', true, document.body)
+    copilotApi.listConversations.mockResolvedValue([{ id: 'conv-1', workflowId: '101', projectId: '11' }])
+    copilotApi.stream.mockRejectedValueOnce(new Error('受控发送失败'))
+    const panel = await openComposerPanel()
+    await panel.findAll('button').find(button => button.text() === i18n.global.t('copilot.editor.chatMode'))!.trigger('click')
+    await panel.get('form textarea').setValue(rawDraft)
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(copilotApi.stream).toHaveBeenCalledTimes(1)
+    expect(panel.get('[data-testid="copilot-chat-error"]').text()).toContain('受控发送失败')
+    expect(panel.get<HTMLTextAreaElement>('form textarea').element.value).toBe('')
+    await hideComposerPanel(panel)
+    expect((await openComposerPanel()).get<HTMLTextAreaElement>('form textarea').element.value).toBe('')
+    expect(copilotApi.stream).toHaveBeenCalledTimes(1)
   })
 })
 
