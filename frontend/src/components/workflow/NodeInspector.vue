@@ -317,6 +317,8 @@ const summaryProviderOptions = computed(() => {
 })
 const translationSourceLanguages = ['auto', 'zh', 'en']
 const translationTargetLanguages = ['Chinese', 'English']
+const configuredTranslationSource = computed(() => textConfig('sourceLanguage', 'auto'))
+const configuredTranslationTarget = computed(() => textConfig('targetLanguage', 'English'))
 const exportFormats = ['MARKDOWN', 'TXT', 'JSON']
 const agentOutputVariables = [
   { name: 'plan', type: 'Object', descriptionKey: 'workflow.inspector.agentPlan' },
@@ -1234,14 +1236,16 @@ onMounted(() => {
           <div class="grid gap-3 sm:grid-cols-2">
             <label class="block">
               <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.sourceLanguage') }}</span>
-              <select class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="sourceLanguage" :value="textConfig('sourceLanguage', 'auto')" @change="handleTextInput('sourceLanguage', $event)">
+              <select class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="sourceLanguage" :value="configuredTranslationSource" @change="handleTextInput('sourceLanguage', $event)">
                 <option v-for="language in translationSourceLanguages" :key="language" :value="language">{{ language }}</option>
+                <option v-if="configuredTranslationSource && !translationSourceLanguages.includes(configuredTranslationSource)" :value="configuredTranslationSource">{{ configuredTranslationSource }}</option>
               </select>
             </label>
             <label class="block">
               <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.targetLanguage') }}</span>
-              <select class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="targetLanguage" :value="textConfig('targetLanguage', 'English')" @change="handleTextInput('targetLanguage', $event)">
+              <select class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="targetLanguage" :value="configuredTranslationTarget" @change="handleTextInput('targetLanguage', $event)">
                 <option v-for="language in translationTargetLanguages" :key="language" :value="language">{{ language }}</option>
+                <option v-if="configuredTranslationTarget && !translationTargetLanguages.includes(configuredTranslationTarget)" :value="configuredTranslationTarget">{{ configuredTranslationTarget }}</option>
               </select>
             </label>
           </div>
