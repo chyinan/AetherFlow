@@ -128,14 +128,17 @@ const { t: presentationText } = useI18n({ useScope: 'local', messages: {
   'zh-CN': {
     send: '发送消息', modelLoadFailed: '无法加载模型列表', retryModels: '重试加载模型',
     stopChat: '停止接收', chatStopped: '已停止接收此回复。',
+    savedDuringPlan: '生成方案期间工作流已首次保存，本次未修改画布。请重新发送，以已保存的画布开启新对话。',
   },
   'en-US': {
     send: 'Send message', modelLoadFailed: 'Could not load the model list', retryModels: 'Retry loading models',
     stopChat: 'Stop receiving', chatStopped: 'Stopped receiving this reply.',
+    savedDuringPlan: 'The workflow was saved while this plan was being generated. The canvas was not changed. Send your request again against the saved canvas to start a new conversation.',
   },
   'ja-JP': {
     send: 'メッセージを送信', modelLoadFailed: 'モデル一覧を読み込めませんでした', retryModels: 'モデルの読み込みを再試行',
     stopChat: '受信を停止', chatStopped: 'この返信の受信を停止しました。',
+    savedDuringPlan: 'プランの生成中にワークフローが初めて保存されました。キャンバスは変更されていません。保存済みのキャンバスで新しい会話を始めるには、リクエストを再送信してください。',
   },
 } })
 const emit = defineEmits<{
@@ -1182,6 +1185,7 @@ async function sendWorkflowPlan(value = prompt.value, options: Pick<SendPromptOp
       },
       signal: controller.signal,
     })
+    if (!sameSession()) return
     const assistantMessageIndex = messages.value.findIndex((message) => message.id === assistantMessageId)
     if (controller.signal.aborted) {
       if (assistantMessageIndex >= 0) {
@@ -1192,7 +1196,7 @@ async function sendWorkflowPlan(value = prompt.value, options: Pick<SendPromptOp
       }
       return
     }
-    if (!sameSession() || assistantMessageIndex < 0) return
+    if (assistantMessageIndex < 0) return
     rememberConversation(assistantMessage.conversationId)
     messages.value[assistantMessageIndex] = assistantMessage
     plannerPendingMessageId.value = null
@@ -1441,6 +1445,24 @@ watch(() => conversationSessionKey(props.context), () => {
         // 本地占位消息还没有模型正文；已收到的模型说明则保留并另附未应用回执。
         if (message.id.startsWith('canvas-edit-')) message.content = ''
         canvasEditResults.value.set(message.id, { success: false, text: reason })
+        const request = messages.value[index - 1]
+        if (!prompt.value && request?.role === 'user') prompt.value = request.content
+      }
+      conversationId.value = undefined
+      writeConversationSelection(nextScopeKey, 'new')
+    }
+    const pendingPlanId = plannerPendingMessageId.value
+    const planController = plannerController.value
+    if (planController && pendingPlanId && !planController.signal.aborted) {
+      // 旧草稿的在途规划不能绑定到首存后的 ID；立即恢复输入而不是等旧请求结束。
+      planController.abort()
+      plannerController.value = null
+      plannerPendingMessageId.value = null
+      loading.value = false
+      const index = messages.value.findIndex((message) => message.id === pendingPlanId)
+      const message = messages.value[index]
+      if (message) {
+        message.content = presentationText('savedDuringPlan')
         const request = messages.value[index - 1]
         if (!prompt.value && request?.role === 'user') prompt.value = request.content
       }
