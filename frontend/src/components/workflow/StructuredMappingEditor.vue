@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // pattern: Imperative Shell
 import { computed, ref, toRaw, watch } from 'vue'
+import { parseVariableAssignerJson, VariableAssignerJsonPrecisionError } from '@/utils/variableAssignerJson'
 import { defaultMapping, transformStructured, validateMapping, whisperPromptExample, type MappingSpec, type MappingValue } from '@/utils/structuredMapping'
 
 const props = defineProps<{ nodeId: string; config: Record<string, unknown> }>()
@@ -33,8 +34,15 @@ function load() {
 watch(() => [props.nodeId, props.config.mapping, props.config.outputVariable], load, { immediate: true, deep: true })
 // 同步清除编辑反馈，使配置加载末尾的本次应用确认不会再被排队的草稿监听覆盖。
 watch([draft, outputVariable, sample], () => { preview.value = ''; previewError.value = ''; applied.value = false; pendingApplication = null }, { deep: true, flush: 'sync' })
+function parseExactJson(text: string): unknown {
+  try { return parseVariableAssignerJson(text) }
+  catch (error) {
+    if (error instanceof VariableAssignerJsonPrecisionError) throw new Error('JSON 数字无法原样保存或预览；精确 ID 请使用与上游一致的字符串，数字比较请使用可无损表示的数字')
+    throw error
+  }
+}
 function decoded(value: MappingValue): MappingValue {
-  return { ...value, value: value.type === 'literal' ? JSON.parse(String(value.value)) : value.value }
+  return { ...value, value: value.type === 'literal' ? parseExactJson(String(value.value)) : value.value }
 }
 function specification(): MappingSpec {
   const spec = cloneJson(draft.value)
@@ -43,7 +51,7 @@ function specification(): MappingSpec {
     else spec.fields = spec.fields.map((field) => ({ ...field, ...decoded(field) }))
   }
   if (spec.operation !== 'map' && spec.operation !== 'filter') spec.filter.enabled = false
-  if (spec.filter.enabled && !['empty', 'notEmpty'].includes(spec.filter.operator)) spec.filter.value = JSON.parse(String(spec.filter.value))
+  if (spec.filter.enabled && !['empty', 'notEmpty'].includes(spec.filter.operator)) spec.filter.value = parseExactJson(String(spec.filter.value))
   else spec.filter.value = ''
   // 未使用的草稿不进入持久配置，避免常量输入的文本形式污染契约。
   if (!(spec.operation === 'map' && spec.shape === 'value')) spec.value = { type: 'path', value: '$' }
@@ -57,7 +65,7 @@ function previewMapping() {
   previewError.value = ''; preview.value = ''
   try {
     if (sample.value.length > 1000000) throw new Error('预览输入最多 100 万字符')
-    const input: unknown = JSON.parse(sample.value)
+    const input: unknown = parseExactJson(sample.value)
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('预览输入必须是工作流变量 JSON 对象')
     preview.value = JSON.stringify(transformStructured(input as Record<string, unknown>, specification()), null, 2)
   } catch (error) { previewError.value = (error as Error).message }

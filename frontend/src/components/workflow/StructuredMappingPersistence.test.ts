@@ -126,3 +126,42 @@ it.each(['equals', 'notEquals'])('%s null 在撤销、重做、丢弃未应用�
   expect((store.nodes.find(n => n.id === node.id)!.data.config.mapping as MappingSpec).filter.value).toBeNull()
   expect(errors).toEqual([])
 })
+
+it.each([
+  { value: 9007199254740992, sample: '{"segments":[{"id":9007199254740992}]}' },
+  { value: '9007199254740993', sample: '{"segments":[{"id":"9007199254740992"},{"id":"9007199254740993"}]}' },
+])('精确筛选值 $value 应用、保存并重开后不改变类型或匹配结果', async ({ value, sample }) => {
+  const { store, node, errors, field, mountInspector } = await setup()
+  await field('mapping-operation').setValue('filter')
+  await field('mapping-filter-enabled').setValue(true)
+  await field('mapping-filter-path').setValue('id')
+  await field('mapping-filter-operator').setValue('equals')
+  // 无法原样保存的草稿不覆盖当前节点，也不会产生错误的保存值。
+  const previous = JSON.stringify(store.nodes.find(n => n.id === node.id)!.data.config.mapping)
+  await field('mapping-filter-value').setValue('9007199254740993')
+  expect(field('apply-mapping').attributes()).toHaveProperty('disabled')
+  await field('apply-mapping').trigger('click')
+  expect(JSON.stringify(store.nodes.find(n => n.id === node.id)!.data.config.mapping)).toBe(previous)
+  await field('mapping-filter-value').setValue(JSON.stringify(value))
+  await field('apply-mapping').trigger('click'); await flushPromises()
+
+  let entity: { id: number; name: string; version: number; definitionJson: string } | undefined
+  api.createDefinition.mockImplementation(async payload => {
+    entity = { id: 100, name: payload.name, version: 1, definitionJson: JSON.stringify({ nodes: payload.nodes }) }
+    return entity
+  })
+  await store.saveCurrentWorkflow()
+  expect(store.dirty).toBe(false)
+  const persisted = JSON.parse(entity!.definitionJson).nodes as Array<{ nodeType: string; config: { mapping: MappingSpec } }>
+  expect(persisted.find(n => n.nodeType === 'TEMPLATE_TRANSFORM')!.config.mapping.filter.value).toBe(value)
+  api.getDefinition.mockResolvedValue(entity)
+  wrapper!.unmount(); expect(await store.loadWorkflow('100')).toBe(true)
+  const reopened = store.nodes.find(n => n.data.kind === 'template-transform')!
+  expect((reopened.data.config.mapping as MappingSpec).filter.value).toBe(value)
+  useUiStore().setSelectedNode(reopened.id); wrapper = mountInspector(); await flushPromises()
+  expect((field('mapping-filter-value').element as HTMLInputElement).value).toBe(JSON.stringify(value))
+  await field('mapping-preview-input').setValue(sample)
+  await field('preview-mapping').trigger('click')
+  expect(JSON.parse(field('mapping-preview-output').text())).toEqual([{ id: value }])
+  expect(errors).toEqual([])
+})
