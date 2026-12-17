@@ -462,12 +462,16 @@ async function handleSourceUpload(event: Event) {
 }
 
 async function importSelectedFileToDataset() {
-  if (!selectedFile.value || importing.value) {
+  const datasetId = selectedDataset.value?.id
+  if (!selectedFile.value || !datasetId || importing.value || viewMode.value !== 'documents') {
     return
   }
   pageError.value = ''
   lastRetry.value = null
   importing.value = true
+  const intent = datasetOpenRequestId
+  const ownsPage = () => intent === datasetOpenRequestId
+    && viewMode.value === 'documents' && selectedDataset.value?.id === datasetId
   try {
     await difyStore.importFileToSelectedDataset(selectedFile.value, {
       chunkSize: maxChunkLength.value,
@@ -477,9 +481,8 @@ async function importSelectedFileToDataset() {
       cleanSpaces: cleanSpaces.value,
       cleanUrls: cleanUrls.value,
     })
-    viewMode.value = 'documents'
   } catch (error) {
-    setPageError(error, importSelectedFileToDataset)
+    if (ownsPage()) setPageError(error, importSelectedFileToDataset)
   } finally {
     importing.value = false
   }
@@ -1217,7 +1220,7 @@ onBeforeUnmount(() => {
                 </div>
                 <button
                   class="rounded-md border border-app-border px-3 py-2 text-sm font-medium text-text-secondary disabled:cursor-not-allowed disabled:opacity-50"
-                    :disabled="!selectedFile || saving"
+                    :disabled="!selectedFile || saving || importing"
                   @click="importSelectedFileToDataset"
                 >
                   {{ importing ? t('common.loading') : t('knowledge.importSelected') }}
