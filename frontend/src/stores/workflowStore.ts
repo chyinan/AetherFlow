@@ -186,7 +186,6 @@ function unwrapWorkflowCloneValue(value: unknown, seen = new WeakMap<object, unk
 }
 
 let nodeCounter = 10
-let edgeCounter = 10
 let workflowLoadRequestCounter = 0
 
 const NODE_KIND_BY_BACKEND_TYPE: Partial<Record<string, WorkflowNodeKind>> = {
@@ -732,7 +731,7 @@ export const useWorkflowStore = defineStore('workflow', {
       const outgoingCount = this.edges.filter((edge) => edge.source === connection.source).length
       this.edges.push({
         ...connection,
-        id: `edge-${edgeCounter++}`,
+        id: nextFreeId('edge', this.usedGraphIds()),
         animated: true,
         label: source ? branchLabelForConnection(source, outgoingCount, this.edges.filter((edge) => edge.source === source.id).map((edge) => edge.label)) : undefined,
       })
