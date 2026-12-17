@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { toRaw } from 'vue'
 
 // pattern: Mixed (needs refactoring)
 
@@ -34,6 +35,7 @@ type ColdHistorySelection = {
   keepDetail: boolean
   settlePage: (row: WorkflowRun | undefined) => void
 }
+// Pinia 开发工具会为每次 action 包一层新 Proxy；跨 action 的选择状态使用稳定的原始 store。
 const coldHistorySelections = new WeakMap<object, ColdHistorySelection>()
 
 function nextCancellationCleanupRequestVersion(store: object, instanceId: number) {
@@ -335,7 +337,7 @@ export const useRunStore = defineStore('run', {
           ? mergeRunSnapshot(listedRun, this.currentRun)
           : this.currentRun)
       }
-      const coldSelection = scope === 'history' ? coldHistorySelections.get(this) : undefined
+      const coldSelection = scope === 'history' ? coldHistorySelections.get(toRaw(this)) : undefined
       const mergedRuns = loadedRuns.map((run) => {
         const selected = this.currentRun
         if (coldSelection?.runId === run.id && selected?.id === run.id
@@ -360,7 +362,7 @@ export const useRunStore = defineStore('run', {
     },
     async loadHistoryPage(query: RunPageQuery) {
       const requestId = ++this.historyRequestId
-      const cold = coldHistorySelections.get(this)
+      const cold = coldHistorySelections.get(toRaw(this))
       if (cold?.selectionRequestId === this.selectionRequestId) {
         // 同一明确目标不随筛选重选；新版侧栏请求取代旧页，只有新版可继续确认摘要。
         cold.historyRequestId = requestId
@@ -382,9 +384,9 @@ export const useRunStore = defineStore('run', {
         if (isCurrentLoad()) this.historyError = errorMessage(error)
       } finally {
         if (isCurrentLoad()) this.historyLoading = false
-        const pending = coldHistorySelections.get(this)
+        const pending = coldHistorySelections.get(toRaw(this))
         if (pending?.historyRequestId === requestId) {
-          coldHistorySelections.delete(this)
+          coldHistorySelections.delete(toRaw(this))
           pending.settlePage(isCurrentLoad() && pending.selectionRequestId === this.selectionRequestId && !this.historyError
             ? this.historyRuns.find(run => run.id === pending.runId) : undefined)
         }
@@ -509,7 +511,7 @@ export const useRunStore = defineStore('run', {
       onSelectionReady?: () => void
     } = {}) {
       const selectionRequestId = ++this.selectionRequestId
-      coldHistorySelections.delete(this)
+      coldHistorySelections.delete(toRaw(this))
       const isCurrentSelection = () => this.selectionRequestId === selectionRequestId
         && (options.isColdHistoryTargetCurrent?.() ?? true)
       const pendingHistory = options.isColdHistoryTargetCurrent ? options.historyReady : undefined
@@ -533,7 +535,7 @@ export const useRunStore = defineStore('run', {
             ? this.historyRuns.find(run => run.id === runId) : undefined
           const pageRow = this.historyLoading
             ? new Promise<WorkflowRun | undefined>(settlePage => {
-                coldHistorySelections.set(this, {
+                coldHistorySelections.set(toRaw(this), {
                   runId, historyRequestId: this.historyRequestId, selectionRequestId, keepDetail: true, settlePage,
                 })
               })
@@ -667,7 +669,7 @@ export const useRunStore = defineStore('run', {
     },
     clearCurrentRun(options: { keepHistoryLoading?: boolean } = {}) {
       this.selectionRequestId += 1
-      coldHistorySelections.delete(this)
+      coldHistorySelections.delete(toRaw(this))
       this.runsLoadRequestId += 1
       this.stopRealtime()
       this.currentRun = null
