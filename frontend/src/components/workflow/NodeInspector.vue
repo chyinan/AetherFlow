@@ -845,8 +845,19 @@ function fieldDefaultValue(field: WorkflowNodeConfigSchema) {
   return ''
 }
 
+function isFixedImagePromptField(field: WorkflowNodeConfigSchema) {
+  return selectedKind.value === 'image-generation' && (field.name === 'prompt' || field.name === 'negativePrompt')
+}
+
 function fieldCurrentValue(field: WorkflowNodeConfigSchema) {
-  return configValue(field.name, fieldDefaultValue(field))
+  // 生图提示词的目录示例不是固定值；空字段仍维持原有的上游变量解析。
+  return configValue(field.name, isFixedImagePromptField(field) ? '' : fieldDefaultValue(field))
+}
+
+function fixedImagePromptPlaceholder(field: WorkflowNodeConfigSchema) {
+  return isFixedImagePromptField(field) && typeof field.example === 'string' && field.example.trim()
+    ? t('workflow.inspector.imageFields.fixedPromptExample', { example: field.example })
+    : undefined
 }
 
 function fieldStringValue(field: WorkflowNodeConfigSchema) {
@@ -1999,6 +2010,7 @@ onMounted(() => {
               :data-config-field="field.name"
               class="min-h-28 w-full resize-y rounded-lg border border-app-border bg-white px-3 py-3 font-mono text-sm outline-none focus:border-primary"
               :value="fieldStringValue(field)"
+              :placeholder="fixedImagePromptPlaceholder(field)"
               @input="handleDynamicFieldInput(field, $event)"
             />
 
@@ -2007,6 +2019,7 @@ onMounted(() => {
               :data-config-field="field.name"
               class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm outline-none focus:border-primary"
               :value="fieldStringValue(field)"
+              :placeholder="fixedImagePromptPlaceholder(field)"
               @input="handleDynamicFieldInput(field, $event)"
             />
 

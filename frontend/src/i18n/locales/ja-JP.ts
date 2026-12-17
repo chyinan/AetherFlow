@@ -677,6 +677,7 @@ export const jaJP = {
       basicMode: '基本',
       advancedMode: '詳細',
       imageFields: {
+        fixedPromptExample: '入力例のみ：{example}',
         prompt: { label: 'プロンプト', description: '画像生成用のポジティブプロンプト。' },
         negativePrompt: { label: 'ネガティブプロンプト', description: '生成時に抑制したい内容。' },
         stylePreset: { label: 'スタイルプリセット', description: 'プロンプト管理用の任意スタイルラベル。' },
