@@ -537,6 +537,7 @@ export const enUS = {
       knowledgeBase: 'Knowledge base',
       retrievalSettings: 'Retrieval settings',
       clickAddKnowledge: 'Click “+” to add a knowledge base',
+      knowledgeDatasetsLoadFailed: 'Could not load the latest knowledge base list. Please retry.',
       metadataFilter: 'Metadata filter',
       metadataFilterPlaceholder: '{"sourceType":"input"}',
       metadataFilterHint: 'Optional JSON object. Every key/value pair must match chunk metadata.',

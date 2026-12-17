@@ -539,6 +539,7 @@ export const jaJP = {
       knowledgeBase: 'ナレッジベース',
       retrievalSettings: '検索設定',
       clickAddKnowledge: '「+」をクリックしてナレッジを追加',
+      knowledgeDatasetsLoadFailed: '最新のナレッジ一覧を読み込めませんでした。再試行してください。',
       metadataFilter: 'メタデータフィルタ',
       metadataFilterPlaceholder: '{"sourceType":"input"}',
       metadataFilterHint: '任意の JSON オブジェクト。すべてのキーと値がチャンクのメタデータに一致します。',

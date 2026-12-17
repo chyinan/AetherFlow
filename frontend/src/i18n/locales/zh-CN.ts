@@ -543,6 +543,7 @@ export const zhCN = {
       knowledgeBase: '知识库',
       retrievalSettings: '召回设置',
       clickAddKnowledge: '导入知识库数据',
+      knowledgeDatasetsLoadFailed: '无法读取最新的知识库列表，请重试。',
       metadataFilter: '元数据过滤',
       metadataFilterPlaceholder: '{"sourceType":"input"}',
       metadataFilterHint: '可选 JSON 对象，所有键值都必须匹配分段元数据。',
