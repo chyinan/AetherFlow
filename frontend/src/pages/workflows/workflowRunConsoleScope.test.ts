@@ -33,6 +33,7 @@ let calls: Array<{ url: string; method: string; definitionId?: number; workflowI
 let runStatus: string
 let rejectStart: boolean
 let failStartList: boolean
+let resultVariant: 'old' | 'new' | null
 
 function deferred() {
   let resolve!: () => void
@@ -47,9 +48,14 @@ function unavailable(config: InternalAxiosRequestConfig) {
 }
 
 function run(definitionId: number) {
+  const custom = definitionId === 102 ? resultVariant : null
+  const nodes = custom === null ? [] : [{
+    nodeId: 'start', status: 'SUCCESS', durationMs: custom === 'old' ? 21 : 46,
+    attributes: { result: custom === 'old' ? '上次的运行结果' : '新确认的运行结果' },
+  }]
   return {
-    id: definitionId + 800, definitionId, workflowId: String(definitionId), workflowName: `工作流 ${definitionId}`,
-    status: definitionId === 101 ? 'FAILED' : runStatus, nodes: [], startedAt: occurredAt,
+    id: definitionId + (custom === 'new' ? 802 : 800), definitionId, workflowId: String(definitionId), workflowName: `工作流 ${definitionId}`,
+    status: definitionId === 101 ? 'FAILED' : runStatus, nodes, startedAt: occurredAt,
   }
 }
 
@@ -65,6 +71,7 @@ beforeEach(() => {
   calls = []
   rejectStart = false
   failStartList = false
+  resultVariant = null
   // 保留实际请求 mapper、Axios 重试、Pinia、Router 和页面，只控制普通读取响应。
   axiosInstance.defaults.adapter = async config => {
     const url = config.url ?? ''
@@ -82,7 +89,7 @@ beforeEach(() => {
     }
     let data: unknown
     const definition = /^\/workflows\/definitions\/(101|102|103)$/.exec(url)
-    const logs = /^\/workflow-instances\/(901|902|903)\/logs$/.exec(url)
+    const logs = /^\/workflow-instances\/(901|902|903|904)\/logs$/.exec(url)
     if (definition) data = {
       id: Number(definition[1]), name: `工作流 ${definition[1]}`, version: method === 'put' ? 2 : 1,
       definitionJson: JSON.stringify({ nodes: [
@@ -101,7 +108,7 @@ beforeEach(() => {
       if (pendingArchive.has(id)) await pendingArchive.get(id)
       if (failLogs.has(id)) throw unavailable(config)
       data = [{ id: `saved-${id}`, message: `运行 ${id} 的专属归档日志`, level: 'info', occurredAt }]
-    } else if (/^\/workflow\/runtime\/(observability|events)\/(901|902|903)$/.test(url)) data = url.includes('/events/') ? [] : {}
+    } else if (/^\/workflow\/runtime\/(observability|events)\/(901|902|903|904)$/.test(url)) data = url.includes('/events/') ? [] : {}
     else if (url === '/workflows/node-catalog') data = []
     else throw new Error(`未预期的读取 ${url}`)
     return { config, data: { code: 0, success: true, data }, status: 200, statusText: 'OK', headers: {} }
@@ -356,6 +363,61 @@ it('缓存运行重试中切换工作流，迟到结果不更新新画布的运�
   expect(runs.currentRun?.id).toBe('run-903')
   expect(panel().text()).not.toContain('run-902')
   expect(panel().find(retry).exists()).toBe(false)
+})
+
+it.each([
+  ['zh-CN', '正在读取最近运行，暂时显示上次取得的结果。', '无法确认最近运行。下方的节点状态、耗时和结果可能已过期。'],
+  ['en-US', 'Checking for the latest run. Showing the last loaded result for now.', 'Could not confirm the latest run. The node status, duration and result below may be out of date.'],
+  ['ja-JP', '最新の実行を確認中です。前回取得した結果を表示しています。', '最新の実行を確認できませんでした。下記のノード状態、所要時間、結果は古い可能性があります。'],
+] as const)('%s：重开同一工作流的检查器不会把未确认的缓存当成最新结果，显式重试后更新', async (locale, loadingMessage, failureMessage) => {
+  i18n.global.locale.value = locale
+  resultVariant = 'old'
+  const { wrapper, router, runs, workflow, panel } = await setup('/workflows/102')
+  await router.push('/projects')
+  await flushPromises()
+  expect(runs.currentRun?.id).toBe('run-902')
+  failList.add(102)
+  resultVariant = 'new'
+  await router.push('/workflows/102')
+  await vi.waitFor(() => expect(runs.workflowRunLookup?.loading).toBe(false))
+
+  const inspector = () => wrapper.get('[data-node-inspector="start"]')
+  const notice = '[data-testid="inspector-run-lookup"]'
+  expect(inspector().text()).toContain('上次的运行结果')
+  expect(inspector().text()).toContain('21ms')
+  expect.soft(inspector().text()).toContain(failureMessage)
+  expect.soft(inspector().find(notice).exists()).toBe(true)
+  const lastRun = inspector().findAll('button').find(button => button.text() === i18n.global.t('workflow.inspector.lastRun'))!
+  await lastRun.trigger('click')
+  expect.soft(inspector().text()).toContain(failureMessage)
+  expect(inspector().text()).toContain('上次的运行结果')
+
+  // 打开既有运行控制台本身不请求；在控制台显式重试才重新读取同一工作流。
+  const checksBefore = requestsFor(102).length
+  const recovery = inspector().find('[data-testid="inspector-open-run-lookup"]')
+  expect.soft(recovery.exists()).toBe(true)
+  if (recovery.exists()) await recovery.trigger('click')
+  else await inspector().get(`button[aria-label="${i18n.global.t('workflow.openLogs')}"]`).trigger('click')
+  expect(requestsFor(102)).toHaveLength(checksBefore)
+  const resumed = deferred()
+  pending.set(102, resumed.promise)
+  failList.delete(102)
+  const revision = workflow.editRevision
+  try {
+    await panel().get(retry).trigger('click')
+    await flushPromises()
+    expect(requestsFor(102)).toHaveLength(checksBefore + 1)
+    expect.soft(inspector().text()).toContain(loadingMessage)
+    expect(inspector().text()).toContain('上次的运行结果')
+  } finally { resumed.resolve() }
+  await vi.waitFor(() => expect(runs.currentRun?.id).toBe('run-904'))
+  expect(inspector().text()).toContain('新确认的运行结果')
+  expect(inspector().text()).toContain('46ms')
+  expect(inspector().text()).not.toContain('上次的运行结果')
+  expect(inspector().find(notice).exists()).toBe(false)
+  expect(calls.every(call => call.method === 'get')).toBe(true)
+  expect(workflow.editRevision).toBe(revision)
+  expect(router.currentRoute.value.path).toBe('/workflows/102')
 })
 
 describe('首次打开画布时独立读取归档日志', () => {

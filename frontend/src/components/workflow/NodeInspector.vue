@@ -227,6 +227,12 @@ const currentWorkflowRun = computed(() =>
     ? runStore.currentRun
     : null,
 )
+const cachedRunLookup = computed(() => {
+  const lookup = runStore.workflowRunLookup
+  if (!currentWorkflowRun.value || !lookup || lookup.workflowId !== workflowStore.workflowId
+    || lookup.definitionId !== workflowStore.backendDefinitionId) return null
+  return lookup.loading ? 'loading' : 'failed'
+})
 const selectedRunNode = computed(() =>
   currentWorkflowRun.value?.nodeStates.find((node) => node.nodeId === selectedNode.value?.id),
 )
@@ -1107,6 +1113,11 @@ onMounted(() => {
           </button>
         </div>
       </header>
+
+      <div v-if="cachedRunLookup" class="mx-5 mt-3 rounded-lg border border-status-warning/30 bg-amber-50 px-3 py-2 text-xs leading-5 text-status-warning" data-testid="inspector-run-lookup">
+        <p role="status">{{ t(cachedRunLookup === 'loading' ? 'workflow.inspector.cachedRunChecking' : 'workflow.inspector.cachedRunCheckFailed') }}</p>
+        <button v-if="cachedRunLookup === 'failed'" type="button" class="mt-1 underline underline-offset-2" data-testid="inspector-open-run-lookup" @click="emit('openLogs')">{{ t('workflow.openLogs') }}</button>
+      </div>
 
       <div v-if="selectedUnavailableReason" class="mx-5 mt-4 rounded-lg border border-status-warning/30 bg-amber-50 px-3 py-2 text-sm leading-6 text-status-warning">
         {{ t('workflow.capabilityUnavailable') }}：{{ selectedUnavailableReason }}

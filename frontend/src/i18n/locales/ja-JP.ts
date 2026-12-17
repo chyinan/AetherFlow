@@ -503,6 +503,8 @@ export const jaJP = {
       settings: '設定',
       lastRun: '最終実行',
       lastRunHint: '選択したノードの最新実行状態を表示します。',
+      cachedRunChecking: '最新の実行を確認中です。前回取得した結果を表示しています。',
+      cachedRunCheckFailed: '最新の実行を確認できませんでした。下記のノード状態、所要時間、結果は古い可能性があります。',
       runStatus: '実行状態',
       runResult: '実行結果',
       noRunResult: '実行結果はありません',
