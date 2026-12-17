@@ -1007,7 +1007,8 @@ export const enUS = {
       commentPlaceholder: 'Add an optional note for downstream nodes and the audit trail.',
       reject: 'Reject and continue',
       approve: 'Approve and continue',
-      submitting: 'Submitting',
+      submittingApprove: 'Submitting approval',
+      submittingReject: 'Submitting rejection',
     },
   },
   files: {

@@ -205,8 +205,84 @@ describe('人工审批弹窗键盘焦点', () => {
     expect(comment.value).toBe('保留意见')
     expect(approve.disabled).toBe(false)
     expect(reject.disabled).toBe(false)
+    expect(document.activeElement).toBe(closeButton())
     expect(press('Tab', true).defaultPrevented).toBe(true)
     expect(document.activeElement).toBe(approve)
     expect(mounted.emitted('close')).toBeUndefined()
+  })
+
+  it.each(['approve', 'reject'] as const)('仅显示正在提交的 %s，失败后让原决定继续接收键盘焦点', async (decision) => {
+    let rejectRequest!: (reason: Error) => void
+    approveHumanNode.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectRequest = reject }))
+    const mounted = open(true)
+    await flushPromises()
+    const approve = dialog().querySelector<HTMLButtonElement>('[data-action="approve"]')!
+    const reject = dialog().querySelector<HTMLButtonElement>('[data-action="reject"]')!
+    const chosen = decision === 'approve' ? approve : reject
+    const alternative = decision === 'approve' ? reject : approve
+    const comment = dialog().querySelector<HTMLTextAreaElement>('textarea')!
+    comment.value = '本次审批意见'
+    comment.dispatchEvent(new Event('input', { bubbles: true }))
+    chosen.focus()
+    chosen.click()
+    await flushPromises()
+
+    try {
+      const chosenLabel = decision === 'approve' ? 'submittingApprove' : 'submittingReject'
+      const alternativeLabel = decision === 'approve' ? 'reject' : 'approve'
+      expect.soft(chosen.textContent?.trim()).toBe(i18n.global.t('runs.approval.' + chosenLabel))
+      expect.soft(alternative.textContent?.trim()).toBe(i18n.global.t('runs.approval.' + alternativeLabel))
+      expect.soft(chosen.querySelector('.animate-spin')).not.toBeNull()
+      expect.soft(alternative.querySelector('.animate-spin')).toBeNull()
+      expect(chosen.disabled && alternative.disabled).toBe(true)
+      expect(document.activeElement).toBe(closeButton())
+    } finally {
+      rejectRequest(new Error('提交暂时失败'))
+      await flushPromises()
+    }
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('提交暂时失败')
+    expect(comment.value).toBe('本次审批意见')
+    expect(document.activeElement).toBe(chosen)
+    expect(chosen.disabled || alternative.disabled).toBe(false)
+    expect(approveHumanNode).toHaveBeenCalledOnce()
+    // 直接激活当前按钮只是在 jsdom 中检查焦点目标，不模拟浏览器的默认 Enter 行为。
+    chosen.click()
+    await flushPromises()
+    expect(approveHumanNode).toHaveBeenCalledTimes(2)
+    expect(approveHumanNode).toHaveBeenLastCalledWith(101, 'node-human', expect.objectContaining({
+      approved: decision === 'approve',
+      comment: '本次审批意见',
+    }))
+    expect(mounted.emitted('close')).toBeUndefined()
+  })
+
+  it('重新挂载同一审批仍显示原拒绝请求，并且不会抢走新弹窗的焦点', async () => {
+    let rejectRequest!: (reason: Error) => void
+    approveHumanNode.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectRequest = reject }))
+    const original = open(true)
+    await flushPromises()
+    const action = dialog().querySelector<HTMLButtonElement>('[data-action="reject"]')!
+    action.focus()
+    action.click()
+    await flushPromises()
+    original.unmount()
+    open(true)
+    await flushPromises()
+    const approve = dialog().querySelector<HTMLButtonElement>('[data-action="approve"]')!
+    const reject = dialog().querySelector<HTMLButtonElement>('[data-action="reject"]')!
+    const comment = dialog().querySelector<HTMLTextAreaElement>('textarea')!
+    try {
+      expect.soft(reject.textContent?.trim()).toBe(i18n.global.t('runs.approval.submittingReject'))
+      expect.soft(approve.textContent?.trim()).toBe(i18n.global.t('runs.approval.approve'))
+      expect(approve.disabled && reject.disabled).toBe(true)
+      approve.click()
+      expect(approveHumanNode).toHaveBeenCalledOnce()
+      comment.focus()
+    } finally {
+      rejectRequest(new Error('前一个弹窗的回执'))
+      await flushPromises()
+    }
+    expect(document.activeElement).toBe(comment)
+    expect(approve.disabled || reject.disabled).toBe(false)
   })
 })

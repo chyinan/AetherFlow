@@ -1015,7 +1015,8 @@ export const zhCN = {
       commentPlaceholder: '填写可供后续节点或审计记录查看的备注（可选）',
       reject: '拒绝并继续',
       approve: '批准并继续',
-      submitting: '提交中',
+      submittingApprove: '正在提交批准',
+      submittingReject: '正在提交拒绝',
     },
   },
   files: {
