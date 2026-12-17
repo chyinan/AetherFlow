@@ -675,6 +675,7 @@ export const enUS = {
       basicMode: 'Basic',
       advancedMode: 'Advanced',
       imageFields: {
+        fixedPromptExample: 'Example only: {example}',
         prompt: { label: 'Prompt', description: 'Positive image prompt.' },
         negativePrompt: { label: 'Negative prompt', description: 'Content to suppress during generation.' },
         stylePreset: { label: 'Style preset', description: 'Optional style label for prompt management.' },

@@ -681,6 +681,7 @@ export const zhCN = {
       basicMode: '基础',
       advancedMode: '高级',
       imageFields: {
+        fixedPromptExample: '仅作示例：{example}',
         prompt: { label: '提示词', description: '用于图像生成的正向提示词。' },
         negativePrompt: { label: '反向提示词', description: '生成时需要抑制或避免的内容。' },
         stylePreset: { label: '风格预设', description: '用于提示词管理的可选风格标签。' },
