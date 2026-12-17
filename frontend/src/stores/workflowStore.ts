@@ -902,6 +902,9 @@ export const useWorkflowStore = defineStore('workflow', {
         nodes: this.nodes, edges: this.edges,
       })
     },
+    matchesConfirmedSavedContent() {
+      return this.savedContent !== null && this.currentSavedContent() === this.savedContent
+    },
     markSaved() {
       this.savedContent = this.currentSavedContent()
       this.dirty = false
@@ -1121,7 +1124,8 @@ export const useWorkflowStore = defineStore('workflow', {
           name: savedWorkflow.name,
           projectId: savedWorkflow.projectId ?? saveRequestWorkflow.projectId,
         })
-        if (this.editRevision === savedRevision) {
+        // 在途期间可以编辑后撤销；同一既有画布与已确认快照一致时不再视为草稿。
+        if (this.editRevision === savedRevision || (!createIntent && this.matchesConfirmedSavedContent())) {
           this.markSaved()
         } else {
           this.dirty = true
@@ -1240,7 +1244,8 @@ export const useWorkflowStore = defineStore('workflow', {
       }
       if (recovered.status === 'committed' || recovered.status === 'committedWithNewerEdits') {
         this.pendingSaveSubmission = null
-        return recovered.status === 'committed' && this.editRevision === pending.editRevision
+        return recovered.status === 'committed'
+          && (this.editRevision === pending.editRevision || this.matchesConfirmedSavedContent())
       }
       if (recovered.status === 'retryable') {
         // 一次仍读到旧版本的 GET 不能证明在途 PUT 以后不会提交。
@@ -1292,13 +1297,14 @@ export const useWorkflowStore = defineStore('workflow', {
       if (state === 'committed') {
         this.savedContent = submission.workflow ? savedWorkflowContent(submission.workflow) : null
         this.backendVersion = remote.version ?? this.backendVersion
-        if (this.editRevision === submission.editRevision) {
+        if (this.editRevision === submission.editRevision || this.matchesConfirmedSavedContent()) {
           this.markSaved()
           const message = i18n.global.t('workflow.saveRecoveryCommitted')
           this.saveRecovery = { status: 'committed', workflowId: submission.workflowId, message }
           return { status: 'committed', message }
         }
-        // 存在较新的本地编辑：保留草稿、选中状态与撤销重做历史，只更新保存基线。
+        // 撤销可能按旧基线清掉 dirty；远端确认新版本后，仍需保护与新基线不同的草稿。
+        this.dirty = true
         const message = i18n.global.t('workflow.saveRecoveryCommittedWithNewerEdits')
         this.saveRecovery = { status: 'committedWithNewerEdits', workflowId: submission.workflowId, message }
         return { status: 'committedWithNewerEdits', message }

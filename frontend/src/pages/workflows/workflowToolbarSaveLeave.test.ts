@@ -36,6 +36,7 @@ let writes: Array<{ method: string; payload: WorkflowDefinitionDTO }>
 let persisted: WorkflowDefinitionEntity
 let reads: number
 let rejectFirst: boolean
+let loseFirstResponse: boolean
 
 beforeEach(() => {
   localStorage.clear()
@@ -44,6 +45,7 @@ beforeEach(() => {
   writes = []
   reads = 0
   rejectFirst = false
+  loseFirstResponse = false
   persisted = { id: 201, name: '保存回执验证', projectId: 11, version: 1, definitionJson: '{"nodes":[]}', status: 'ENABLED' }
 
   // 实际页面、路由、工作流和项目 store；仅拦截 Axios 的传输边界。
@@ -64,6 +66,11 @@ beforeEach(() => {
         }
       }
       persisted = { ...persisted, name: payload.name ?? '', version: method === 'post' ? 1 : persisted.version! + 1, definitionJson: JSON.stringify(payload) }
+      if (writes.length === 1 && loseFirstResponse) {
+        throw new AxiosError('保存回执丢失', 'ERR_BAD_RESPONSE', config, undefined, {
+          data: { code: 503, message: '保存回执丢失' }, status: 503, statusText: 'Unavailable', headers: {}, config,
+        })
+      }
     } else {
       throw new Error(`非预期请求 ${method} ${url}`)
     }
@@ -88,7 +95,7 @@ const project: ProjectSummary = {
   workflowCount: 0, activeRunCount: 0, fileCount: 0, updatedAt: '', workflows: [],
 }
 
-async function setup(id = '201', browserHistory = false) {
+async function setup(id = '201', browserHistory = false, useLoadedGraph = false) {
   if (browserHistory) window.history.replaceState(null, '', '/elsewhere')
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -112,9 +119,13 @@ async function setup(id = '201', browserHistory = false) {
     stubs: { teleport: true, WorkflowCanvas: true, NodeInspector: true, RunConsole: true, AICopilotPanel: true },
   } })
   await flushPromises()
-  const start = store.addNodeFromTemplate(nodeTemplates.find(template => template.kind === 'start')!, { x: 0, y: 0 })!
-  const end = store.addNodeFromTemplate(nodeTemplates.find(template => template.kind === 'output')!, { x: 300, y: 0 })!
-  store.addConnection({ source: start.id, target: end.id, sourceHandle: null, targetHandle: null })
+  const start = useLoadedGraph
+    ? store.nodes.find(node => node.data.kind === 'start')!
+    : store.addNodeFromTemplate(nodeTemplates.find(template => template.kind === 'start')!, { x: 0, y: 0 })!
+  if (!useLoadedGraph) {
+    const end = store.addNodeFromTemplate(nodeTemplates.find(template => template.kind === 'output')!, { x: 300, y: 0 })!
+    store.addConnection({ source: start.id, target: end.id, sourceHandle: null, targetHandle: null })
+  }
   await flushPromises()
   return { store, router, start, link, status }
 }
@@ -194,6 +205,64 @@ it('工具栏保存期间新增的编辑仍须保存；不会误用较早的回�
   expect(await leaving).toBeUndefined()
   expect(writes).toHaveLength(2)
   expect(writes[1]?.payload.nodes.find(node => node.nodeId === start.id)?.config?.variables).toEqual({ prompt: '后续未保存内容' })
+})
+
+it.each([
+  { reply: '直接成功', lost: false, undoOriginal: false },
+  { reply: '读取确认成功', lost: true, undoOriginal: false },
+  { reply: '直接成功且回到旧值', lost: false, undoOriginal: true },
+  { reply: '读取确认成功且回到旧值', lost: true, undoOriginal: true },
+])('在途撤销后，$reply：按实际保存的配置决定是否提示离开', async ({ lost, undoOriginal }) => {
+  loseFirstResponse = lost
+  const original = '原来已保存的摘要要求'
+  const submitted = '本次提交的摘要要求'
+  const summaryId = 'summary-existing'
+  persisted.definitionJson = JSON.stringify({ nodes: [
+    { nodeId: 'start-existing', nodeType: 'START', config: { variables: {}, nextNodes: [summaryId] } },
+    { nodeId: summaryId, nodeType: 'SUMMARY', config: { prompt: original, nextNodes: ['end-existing'] } },
+    { nodeId: 'end-existing', nodeType: 'END', config: { outputVariable: 'summary' } },
+  ] })
+  const { store, router } = await setup('201', false, true)
+  expect(store.dirty).toBe(false)
+  const prompt = () => store.nodes.find(node => node.id === summaryId)?.data.config.prompt
+  expect(prompt()).toBe(original)
+
+  store.updateNodeConfig(summaryId, 'prompt', submitted)
+  await flushPromises()
+  await saveFromToolbar()
+  if (!undoOriginal) {
+    store.updateNodeConfig(summaryId, 'prompt', '后来编辑、随后撤销的内容')
+    await flushPromises()
+  }
+  await wrapper!.get(`[aria-label="${i18n.global.t('workflow.undo')}"]`).trigger('click')
+  const expectedPrompt = undoOriginal ? original : submitted
+  expect(prompt()).toBe(expectedPrompt)
+  expect(store.dirty).toBe(!undoOriginal)
+
+  firstWrite.resolve()
+  await flushPromises()
+  // 收到响应或 GET 确认相同新版本；不能让旧版本的 dirty 值决定新版本的离开提示。
+  expect(persisted.version).toBe(2)
+  expect(store.backendVersion).toBe(2)
+  expect(prompt()).toBe(expectedPrompt)
+  expect(store.dirty).toBe(undoOriginal)
+
+  const leaving = router.push('/elsewhere')
+  await flushPromises()
+  if (undoOriginal) {
+    await dialog().get('[data-action="leave-save"]').trigger('click')
+  } else {
+    expect(wrapper!.find('[data-testid="unsaved-navigation-dialog"]').exists()).toBe(false)
+  }
+  expect(await leaving).toBeUndefined()
+  expect(writes.map(write => write.method)).toEqual(undoOriginal ? ['put', 'put'] : ['put'])
+  if (undoOriginal) {
+    expect(writes[1]?.payload.nodes.find(node => node.nodeId === summaryId)?.config?.prompt).toBe(original)
+  }
+
+  await router.push('/workflows/201?projectId=11')
+  await flushPromises()
+  expect(prompt()).toBe(expectedPrompt)
 })
 
 it('工具栏保存明确失败后，弹窗仍可重试而不会直接授权离开', async () => {
