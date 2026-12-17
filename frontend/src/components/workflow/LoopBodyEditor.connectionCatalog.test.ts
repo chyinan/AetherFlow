@@ -363,4 +363,54 @@ describe('同一循环体的图像步骤共享连接目录，诊断各自独立'
     expect(wrapper.find(byStep('b')).find(selectedStatus).text()).toContain(b.id)
     expect(mocks.probeSavedNodeConnection.mock.calls).toEqual([[b.id, 'UPSCALE', undefined]])
   })
+  it('does not offer a prior provider’s models while a sibling reloads the shared catalog', async () => {
+    const convertedA = { ...a, provider: b.provider, baseUrl: 'http://studio-a-sd.test:7860' }
+    const oldValue = 'portrait.safetensors'
+    const staleModel = 'sd-only.safetensors'
+    const currentModel = 'comfy-current.safetensors'
+    const offered = (name: string): NodeConnectionProbe => ({
+      ...probe(a.id), capabilities: ['IMAGE_GENERATION'],
+      models: { ...probe(a.id).models, checkpoints: [name] },
+    })
+    mocks.getNodeConnections.mockResolvedValueOnce({ connections: [convertedA, b] })
+    mocks.probeSavedNodeConnection.mockImplementation(async (id: string) => id === a.id ? offered(staleModel) : probe(id))
+    const wrapper = render()
+    await flushPromises()
+    const stepA = wrapper.find(byStep('a'))
+    const stepB = wrapper.find(byStep('b'))
+    const checkpoint = () => stepA.get<HTMLSelectElement>('[data-testid="model-checkpoint"]')
+    const staleSuggestion = () => stepA.find('[data-testid="apply-checkpoint-field-unsupported"]')
+    const assertHidden = () => {
+      expect.soft(checkpoint().find(`option[value="${staleModel}"]`).exists()).toBe(false)
+      expect.soft(staleSuggestion().exists()).toBe(false)
+      expect(checkpoint().element.value).toBe(oldValue)
+    }
+    expect(stepA.find('[data-testid="sync-connection-provider"]').exists()).toBe(true)
+    assertHidden()
+
+    const sharedRefresh = deferred<typeof response>()
+    mocks.getNodeConnections.mockReturnValueOnce(sharedRefresh.promise)
+    await stepB.get(refresh).trigger('click')
+    await flushPromises()
+    expect(stepA.find('[data-testid="sync-connection-provider"]').exists()).toBe(false)
+    assertHidden()
+
+    sharedRefresh.reject(new Error('共享目录暂不可用'))
+    await flushPromises()
+    expect(stepA.text()).toContain('共享目录暂不可用')
+    assertHidden()
+    // Exercise the production adoption button if a regression exposes it.
+    if (staleSuggestion().exists()) await staleSuggestion().trigger('click')
+    expect.soft(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(mocks.probeSavedNodeConnection.mock.calls.filter(([id]) => id === a.id)).toHaveLength(1)
+
+    mocks.getNodeConnections.mockResolvedValueOnce(response)
+    mocks.probeSavedNodeConnection.mockImplementation(async (id: string) => id === a.id ? offered(currentModel) : probe(id))
+    await stepB.get(refresh).trigger('click')
+    await flushPromises()
+    expect(stepA.text()).not.toContain('共享目录暂不可用')
+    expect(checkpoint().find(`option[value="${currentModel}"]`).exists()).toBe(true)
+    expect(checkpoint().element.value).toBe(oldValue)
+    expect(mocks.probeSavedNodeConnection.mock.calls.filter(([id]) => id === a.id)).toHaveLength(2)
+  })
 })
