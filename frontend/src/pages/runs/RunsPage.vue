@@ -462,13 +462,15 @@ watch(
   { flush: 'post' },
 )
 
+// 无选中项时，本页关键词也能让已加载的空结果重新有匹配项。
+const unselectedHistoryKeyword = computed(() => selectedRouteId.value ? undefined : filters.value.q)
 watch(
-  () => [selectedRouteId.value, historyKey.value] as const,
+  () => [selectedRouteId.value, historyKey.value, unselectedHistoryKeyword.value] as const,
   ([runId, key], previous) => {
     const changedPage = !previous || previous[1] !== key
     if (changedPage) requestHistoryPage()
-    // 切换筛选只更新列表，不重置独立的深链详情或运行订阅。
-    if (!previous || previous[0] !== runId || !runId) {
+    // 已选详情保持独立；仅本页关键词变化时，仍为空的列表不重复清理运行状态。
+    if (!previous || previous[0] !== runId || (!runId && (changedPage || visibleRuns.value.length > 0))) {
       void syncRunFromRoute(runId, runStore.historyLoading ? historyRequest : undefined)
     }
   },
