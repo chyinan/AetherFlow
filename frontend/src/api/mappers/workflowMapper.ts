@@ -1,5 +1,6 @@
 // pattern: Functional Core
 import { toRaw } from 'vue'
+import { parseVariableAssignerJson, VariableAssignerJsonPrecisionError } from '../../utils/variableAssignerJson.ts'
 import type { WorkflowDefinitionDTO } from '@/api/modules/workflow'
 import type { WorkflowDefinition, WorkflowGraphEdge, WorkflowGraphNode } from '@/types/workflow'
 import { classifierRoutes, OutputNameConflictError, variableAggregateInputs } from '../../utils/workflowNodeConfig.ts'
@@ -689,8 +690,9 @@ function normalizeVariableAssignerValue(config: Record<string, unknown>) {
   }
   let parsed: unknown
   try {
-    parsed = JSON.parse(config.valueJsonText)
-  } catch {
+    parsed = parseVariableAssignerJson(config.valueJsonText)
+  } catch (error) {
+    if (error instanceof VariableAssignerJsonPrecisionError) throw error
     throw new Error('VARIABLE_ASSIGNER value must be valid JSON')
   }
   return cloneConfigValue(parsed)

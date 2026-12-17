@@ -665,6 +665,7 @@ export const jaJP = {
       stringLiteral: '文字列',
       jsonValue: 'JSON 値（スカラー、オブジェクト、配列、null）',
       invalidJsonValue: '有効な JSON 値を入力してください。空文字列は "" と入力します。',
+      inexactJsonNumber: "JSON の数値を保存すると精度が失われます。正確な ID などは二重引用符で囲んでください。",
       extractionParameters: '抽出パラメータ',
       importFromTool: 'ツールからインポート',
       extractionUnset: '抽出パラメータが未設定',

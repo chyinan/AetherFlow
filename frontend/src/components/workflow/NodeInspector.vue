@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // pattern: Imperative Shell
 import { workflowNodeLabel } from '@/utils/workflowNodeLabel'
+import { parseVariableAssignerJson, VariableAssignerJsonPrecisionError } from '@/utils/variableAssignerJson'
 import { focusNodeConfigField } from '@/utils/focusNodeConfig'
 // pattern: Mixed (needs refactoring)
 import {
@@ -674,10 +675,11 @@ function updateVariableAssigner(values: Record<string, unknown>) {
 const valueValidationError = computed(() => {
   if (variableAssignerValueType() !== 'JSON') return ''
   try {
-    JSON.parse(variableAssignerJsonText())
+    parseVariableAssignerJson(variableAssignerJsonText())
     return ''
-  } catch {
-    return t('workflow.inspector.invalidJsonValue')
+  } catch (error) {
+    return t(error instanceof VariableAssignerJsonPrecisionError
+      ? 'workflow.inspector.inexactJsonNumber' : 'workflow.inspector.invalidJsonValue')
   }
 })
 
@@ -715,7 +717,7 @@ function handleVariableAssignerStringInput(event: Event) {
 function handleVariableAssignerJsonInput(event: Event) {
   const valueJsonText = (event.target as HTMLTextAreaElement).value
   try {
-    const value: unknown = JSON.parse(valueJsonText)
+    const value: unknown = parseVariableAssignerJson(valueJsonText)
     updateVariableAssigner({
       valueMode: 'LITERAL', valueType: 'JSON', value,
       valueJsonText,

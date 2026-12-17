@@ -669,6 +669,7 @@ export const zhCN = {
       stringLiteral: '字符串',
       jsonValue: 'JSON 值（标量、对象、数组或 null）',
       invalidJsonValue: '请输入有效的 JSON 值。空字符串请写为 ""。',
+      inexactJsonNumber: "JSON 数字保存时会失去精度；请将编号等精确数值加上双引号。",
       extractionParameters: '提取参数',
       importFromTool: '从工具导入',
       extractionUnset: '提取参数未设置',
