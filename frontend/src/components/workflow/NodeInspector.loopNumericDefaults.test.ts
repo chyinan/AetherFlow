@@ -11,6 +11,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import type { WorkflowDefinitionDTO } from '@/api/modules/workflow'
 import NodeInspector from './NodeInspector.vue'
+import WorkflowNode from './WorkflowNode.vue'
 
 const api = vi.hoisted(() => ({ getNodeCatalog: vi.fn(), updateDefinition: vi.fn(), getDefinition: vi.fn() }))
 vi.mock('@/api/modules/node', () => ({ getNodeCatalog: api.getNodeCatalog }))
@@ -18,6 +19,7 @@ vi.mock('@/api/modules/workflow', async (original) => ({ ...await original<typeo
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
 let wrapper: VueWrapper | undefined
+let card: VueWrapper | undefined
 let persisted: WorkflowDefinitionDTO
 beforeEach(() => {
   localStorage.clear()
@@ -28,7 +30,7 @@ beforeEach(() => {
   })
   api.getDefinition.mockImplementation(async () => ({ id: 101, name: persisted.name, definitionJson: JSON.stringify(persisted), version: 2, status: 'DRAFT' }))
 })
-afterEach(() => { wrapper?.unmount(); wrapper = undefined; i18n.global.locale.value = 'zh-CN'; vi.restoreAllMocks() })
+afterEach(() => { card?.unmount(); card = undefined; wrapper?.unmount(); wrapper = undefined; i18n.global.locale.value = 'zh-CN'; vi.restoreAllMocks() })
 
 async function setup(kind: 'loop' | 'iteration', locale: 'zh-CN' | 'en-US' | 'ja-JP' = 'zh-CN') {
   i18n.global.locale.value = locale
@@ -75,4 +77,54 @@ it.each(['loop', 'iteration'] as const)('%s blank uses its default but explicitl
   expect(wrapper!.find('[data-number-default="maxIterations"]').exists()).toBe(false)
   await field.setValue('1000')
   expect((await saveAndReopen()).nodes.find(item => item.id === node.id)!.data.config.maxIterations).toBe(1000)
+})
+
+it.each([['loop', 10, '轮'], ['iteration', 12, '项']] as const)('%s 清空数字后画布卡片与保存上限一致，显式 0 不被替换', async (kind, fallback, unit) => {
+  const { store, node, saveAndReopen } = await setup(kind)
+  const draft = () => store.nodes.find(item => item.id === node.id)!.data
+  card = mount(WorkflowNode, {
+    props: { id: node.id, data: draft() },
+    global: { plugins: [i18n], stubs: { Handle: true } },
+  })
+  const input = wrapper!.get<HTMLInputElement>('[data-config-field="maxIterations"]')
+  expect(card.text()).toContain(`最多 3 ${unit}`)
+  if (kind === 'iteration') expect(card.text()).toContain('同时等待 ≤ 4')
+
+  await input.setValue('')
+  if (kind === 'iteration') await wrapper!.get('[data-config-field="concurrency"]').setValue('')
+  await card.setProps({ data: draft() })
+  const reopened = (await saveAndReopen()).nodes.find(item => item.id === node.id)!.data
+  expect(reopened.config.maxIterations).toBe(fallback)
+  expect(card.text()).toContain(`最多 ${fallback} ${unit}`)
+  if (kind === 'iteration') {
+    expect(reopened.config.concurrency).toBe(1)
+    expect(card.text()).toContain('同时等待 ≤ 1')
+  }
+  await card.setProps({ data: reopened })
+  expect(card.text()).toContain(`最多 ${fallback} ${unit}`)
+
+  await input.setValue('0')
+  await card.setProps({ data: draft() })
+  expect(card.text()).toContain(`最多 0 ${unit}`)
+  expect((await saveAndReopen()).nodes.find(item => item.id === node.id)!.data.config.maxIterations).toBe(0)
+})
+
+it.each([['loop', 10, '轮'], ['iteration', 12, '项']] as const)('%s 旧定义缺字段时只预览保存值，不声称已经保存该上限', async (kind, fallback, unit) => {
+  const { node, saveAndReopen } = await setup(kind)
+  await saveAndReopen()
+  const legacyConfig = persisted.nodes[0]!.config!
+  delete legacyConfig.maxIterations
+  delete legacyConfig.concurrency
+  const legacy = await workflowApi.getWorkflow('101')
+  const data = legacy.nodes.find(item => item.id === node.id)!.data
+  expect(data.config).not.toHaveProperty('maxIterations')
+  card = mount(WorkflowNode, {
+    props: { id: node.id, data },
+    global: { plugins: [i18n], stubs: { Handle: true } },
+  })
+  expect(card.text()).toContain(`保存时最多 ${fallback} ${unit}`)
+  if (kind === 'iteration') expect(card.text()).toContain('保存时同时等待 ≤ 1')
+  await workflowApi.saveWorkflow(legacy, { allowMockFallback: false })
+  expect(persisted.nodes[0]!.config?.maxIterations).toBe(fallback)
+  if (kind === 'iteration') expect(persisted.nodes[0]!.config?.concurrency).toBe(1)
 })
