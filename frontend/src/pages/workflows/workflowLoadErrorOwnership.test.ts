@@ -216,7 +216,7 @@ describe('定义读取失败后，在重试过程中保留退出入口和键盘�
     button.click()
     retryRequest.resolve(definition('101', 11))
     await flushPromises()
-    expect(runStore.selectRunForWorkflow).toHaveBeenCalledExactlyOnceWith('101', 101)
+    expect(runStore.selectRunForWorkflow).toHaveBeenCalledExactlyOnceWith('101', 101, { onSelectionReady: expect.any(Function) })
     expect(runStore.subscribeCurrentRun).not.toHaveBeenCalled()
     if (withAuxiliary) {
       expect(wrapper!.find('[data-testid="workflow-editor"]').exists()).toBe(false)
@@ -257,7 +257,7 @@ describe('定义读取失败后，在重试过程中保留退出入口和键盘�
     await flushPromises()
     expect(wrapper!.get('h1').text()).toBe('工作流202')
     expect(wrapper!.text()).not.toContain('已离开的 A 读取失败')
-    expect(runStore.selectRunForWorkflow).toHaveBeenCalledExactlyOnceWith('202', 202)
+    expect(runStore.selectRunForWorkflow).toHaveBeenCalledExactlyOnceWith('202', 202, { onSelectionReady: expect.any(Function) })
     expect(runStore.subscribeCurrentRun).not.toHaveBeenCalled()
   })
 
