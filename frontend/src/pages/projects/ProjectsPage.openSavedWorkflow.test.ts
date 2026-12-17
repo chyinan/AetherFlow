@@ -30,6 +30,9 @@ const definitions = [
 let wrapper: VueWrapper | undefined
 let oldAdapter: typeof apiClient.instance.defaults.adapter
 let calls: string[]
+let fixtureDeletedWorkflowIds: Set<number>
+let fixtureDeleteFails = false
+let fixtureDeleteWait: Promise<void> | null
 const t = (key: string, name?: string) => name ? i18n.global.t(key, { name }) : i18n.global.t(key)
 
 function waitFor<T>() {
@@ -38,7 +41,7 @@ function waitFor<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
   return { promise, resolve, reject }
 }
-async function start() {
+async function start(withPriorPage = false) {
   const loadEditor = vi.fn<() => Promise<typeof editor>>().mockResolvedValue(editor)
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/projects', component: ProjectsPage },
@@ -49,6 +52,7 @@ async function start() {
   const routeErrors = vi.fn()
   const uiErrors = vi.fn()
   router.onError(routeErrors)
+  if (withPriorPage) await router.push('/elsewhere')
   await router.push('/projects')
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -74,13 +78,23 @@ async function activate(trigger: ReturnType<typeof latest> | ReturnType<typeof l
 
 beforeEach(() => {
   calls = []
+  fixtureDeletedWorkflowIds = new Set()
+  fixtureDeleteFails = false
+  fixtureDeleteWait = null
   localStorage.clear()
   i18n.global.locale.value = 'zh-CN'
   oldAdapter = apiClient.instance.defaults.adapter
   const adapter: AxiosAdapter = async config => {
     calls.push(`${config.method} ${config.url}`)
+    const deletion = config.method === 'delete' && /^\/workflows\/definitions\/(101|102)$/.exec(config.url ?? '')
+    if (deletion) {
+      if (fixtureDeleteFails) throw new AxiosError('删除回执未确认', AxiosError.ERR_NETWORK, config)
+      if (fixtureDeleteWait) await fixtureDeleteWait
+      fixtureDeletedWorkflowIds.add(Number(deletion[1]))
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, code: 200, data: null } }
+    }
     const data = config.url === '/projects' ? { total: projects.length, records: projects }
-      : config.url === '/workflows/definitions' ? definitions : null
+      : config.url === '/workflows/definitions' ? definitions.filter(item => !fixtureDeletedWorkflowIds.has(item.id)) : null
     if (config.method !== 'get' || !data) throw new AxiosError('不允许非夹具请求', AxiosError.ERR_BAD_REQUEST, config)
     return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, code: 200, data } }
   }
@@ -94,6 +108,16 @@ afterEach(async () => {
   document.body.replaceChildren()
   i18n.global.locale.value = 'zh-CN'
 })
+
+async function removeWorkflow(id: number, approved = true) {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(approved)
+  try {
+    await row(id).get(`button[title="${t('projects.deleteWorkflow')}"]`).trigger('click')
+    await flushPromises()
+  } finally {
+    confirm.mockRestore()
+  }
+}
 
 describe('项目页打开已有工作流的导航恢复', () => {
   it('指定工作流的编辑器加载失败，原行反馈并重试同一个工作流', async () => {
@@ -136,6 +160,96 @@ describe('项目页打开已有工作流的导航恢复', () => {
     await activate(retry(card()))
     expect(router.currentRoute.value.fullPath).toBe('/workflows/101')
     expect(calls).toHaveLength(2)
+  })
+
+  it('删除打不开的最近工作流后移除它的重试入口，仍可打开当前最近项', async () => {
+    const { router, loadEditor } = await start()
+    loadEditor.mockRejectedValueOnce(new Error('旧工作流的编辑器加载失败'))
+    await activate(latest())
+    expect(recovery(card()).text()).toBe(t('projects.savedWorkflowOpenFailedHint', '字幕工作流'))
+
+    await removeWorkflow(101)
+    expect(fixtureDeletedWorkflowIds.has(101)).toBe(true)
+    expect(card().find('[data-workflow-row="101"]').exists()).toBe(false)
+    expect(card().find('[data-workflow-row="102"]').exists()).toBe(true)
+    expect(card().find('[data-workflow-open-feedback]').exists()).toBe(false)
+    await activate(latest())
+    expect(router.currentRoute.value.fullPath).toBe('/workflows/102')
+  })
+
+  it.each(['取消删除', '删除失败', '删除另一项'] as const)('%s仍保留未移除目标的可用重试', async outcome => {
+    const { router, loadEditor } = await start()
+    loadEditor.mockRejectedValueOnce(new Error('编辑器加载失败'))
+    await activate(latest())
+    if (outcome === '删除失败') fixtureDeleteFails = true
+    await removeWorkflow(outcome === '删除另一项' ? 102 : 101, outcome !== '取消删除')
+    expect(card().find('[data-workflow-row="101"]').exists()).toBe(true)
+    expect(recovery(card()).text()).toBe(t('projects.savedWorkflowOpenFailedHint', '字幕工作流'))
+    await activate(retry(card()))
+    expect(router.currentRoute.value.fullPath).toBe('/workflows/101')
+  })
+
+  it.each(['成功', '失败'] as const)('确认删除后，不让同目标尚未完成的打开请求迟到%s再生效', async result => {
+    const { router, loadEditor } = await start()
+    const pending = waitFor<typeof editor>()
+    loadEditor.mockReturnValueOnce(pending.promise)
+    await activate(latest())
+    expect(card().find('[data-workflow-open-feedback] [role="status"]').exists()).toBe(true)
+    await removeWorkflow(101)
+    expect(card().find('[data-workflow-row="101"]').exists()).toBe(false)
+    if (result === '成功') pending.resolve(editor)
+    else pending.reject(new Error('删除已确认后旧导航才失败'))
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/projects')
+    expect(card().find('[data-workflow-open-feedback]').exists()).toBe(false)
+  })
+
+  it('确认删除旧目标时仍允许较新且等待中的其他工作流导航完成', async () => {
+    const { router, loadEditor } = await start()
+    loadEditor.mockRejectedValueOnce(new Error('旧编辑器加载失败'))
+    await activate(latest())
+    const destination = waitFor<typeof editor>()
+    loadEditor.mockReturnValueOnce(destination.promise)
+    await activate(link(201))
+    expect(router.currentRoute.value.fullPath).toBe('/projects')
+    await removeWorkflow(101)
+    expect(card().find('[data-workflow-row="101"]').exists()).toBe(false)
+    destination.resolve(editor)
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/workflows/201')
+  })
+
+  it('取消同目标等待不增加历史项，返回仍去打开前的上一页', async () => {
+    const { router, loadEditor } = await start(true)
+    const pending = waitFor<typeof editor>()
+    loadEditor.mockReturnValueOnce(pending.promise)
+    await activate(latest())
+    await removeWorkflow(101)
+    pending.resolve(editor)
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/projects')
+    router.back()
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/elsewhere')
+  })
+
+  it('删除确认比编辑器导航回执更晚时，不强行跳回项目页', async () => {
+    const { router, loadEditor } = await start()
+    const pending = waitFor<typeof editor>()
+    const deletion = waitFor<void>()
+    fixtureDeleteWait = deletion.promise
+    loadEditor.mockReturnValueOnce(pending.promise)
+    await activate(latest())
+    await removeWorkflow(101)
+    expect(calls).toContain('delete /workflows/definitions/101')
+    expect(fixtureDeletedWorkflowIds.has(101)).toBe(false)
+    pending.resolve(editor)
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/workflows/101')
+    deletion.resolve()
+    await flushPromises()
+    expect(fixtureDeletedWorkflowIds.has(101)).toBe(true)
+    expect(router.currentRoute.value.fullPath).toBe('/workflows/101')
   })
 
   it('最近工作流拒绝加载及重试失败时无未处理拒绝，重试按钮仍可聚焦', async () => {
