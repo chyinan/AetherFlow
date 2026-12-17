@@ -449,7 +449,7 @@ function rememberConversation(id: string | undefined) {
   }
 }
 
-function resetConversationState() {
+function resetConversationState(preserveComposerDraft = false) {
   customNodeController?.abort()
   customNodeController = null
   savingCustomNodeDraft.value = false
@@ -481,13 +481,15 @@ function resetConversationState() {
   historyNotice.value = ''
   plannerMode.value = false
   planPreview.value = null
-  prompt.value = ''
+  if (!preserveComposerDraft) prompt.value = ''
   messages.value = [{ id: 'copilot-welcome', role: 'assistant', content: t('copilot.welcome'), createdAt: nowText() }]
 }
 
 function startNewConversation() {
+  // 正在恢复断线的首轮时，用户可能已经在同一画布输入了完整的新问题。
+  const preserveComposerDraft = conversationIdentityUnconfirmed.value && !loading.value
   writeConversationSelection(conversationSessionKey(props.context), 'new')
-  resetConversationState()
+  resetConversationState(preserveComposerDraft)
 }
 
 function currentPlannerBase() {

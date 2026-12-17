@@ -51,7 +51,13 @@ async function setup(existing = false) {
   const context = computed(() => ({ workflowId: store.workflowId, workflowName: store.workflowName, backendDefinitionId: store.backendDefinitionId, backendVersion: store.backendVersion, editRevision: store.editRevision, projectId: store.projectId, selectedNodeId: null, nodes: store.nodes, edges: store.edges, templates: store.templates }))
   if (existing) { summaries.push({ id: 'conv-10', workflowId: store.workflowId, projectId: String(store.projectId), messageCount: 2 }); histories['conv-10'] = [message('old-u', 'user', '之前的问题'), message('old-a', 'assistant', '之前的回答')] }
   const opened = ref(true)
-  wrapper = mount(defineComponent({ setup: () => () => opened.value ? h(AICopilotPanel, { context: context.value, onClose: () => { opened.value = false } }) : h('button', { id: 'reopen', onClick: () => { opened.value = true } }, '重新打开') }), { global: { plugins: [pinia, i18n] } })
+  const composerDraft = ref('')
+  wrapper = mount(defineComponent({ setup: () => () => opened.value ? h(AICopilotPanel, {
+    context: context.value,
+    composerDraft: composerDraft.value,
+    'onUpdate:composerDraft': (value: string) => { composerDraft.value = value },
+    onClose: () => { opened.value = false },
+  }) : h('button', { id: 'reopen', onClick: () => { opened.value = true } }, '重新打开') }), { global: { plugins: [pinia, i18n] } })
   await flushPromises(); return { store, context }
 }
 async function submit(prompt: string) { await wrapper.find('form textarea').setValue(prompt); await wrapper.find('form').trigger('submit'); await flushPromises() }
@@ -158,6 +164,70 @@ it('元数据前断线不猜最近会话，阻止续问且重开保留警告，�
   const fresh = controlledStream(); await submit('重新提供完整问题')
   expect(requests).toHaveLength(2); expect(requests[1].conversationId).toBeUndefined()
   await fresh.end()
+})
+
+
+const retryDraft = '重新给出完整问题：保留配置比较\n  以及第二行的缩进'
+
+it.each(['等候断线时', '断线后重开'] as const)('%s已写在输入框的草稿随恢复操作保留，但不自动发送', async (when) => {
+  const { context } = await setup()
+  const input = () => wrapper.get<HTMLTextAreaElement>('form textarea')
+  const failed = controlledStream()
+  await submit(firstPrompt)
+  if (when === '等候断线时') await input().setValue(retryDraft)
+  await failed.end()
+  if (when === '断线后重开') {
+    await input().setValue(retryDraft)
+    await reopen()
+  }
+  expect(wrapper.text()).toContain(i18n.global.t('copilot.historyIdentityUnconfirmed'))
+  expect(input().element.value).toBe(retryDraft)
+  expect(readConversationSelection(conversationSessionKey(context.value))).toBe('pending')
+  expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeDefined()
+
+  await wrapper.get('form').trigger('submit')
+  expect(requests).toHaveLength(1)
+  await startNew()
+  expect(wrapper.text()).not.toContain(i18n.global.t('copilot.historyIdentityUnconfirmed'))
+  expect(wrapper.text()).not.toContain(firstPrompt)
+  expect(input().element.value).toBe(retryDraft)
+  expect(readConversationSelection(conversationSessionKey(context.value))).toBe('new')
+  expect(requests).toHaveLength(1)
+
+  const next = controlledStream()
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(requests).toHaveLength(2)
+  expect(requests[1]).toMatchObject({ displayPrompt: retryDraft, workflowId: '42' })
+  expect(requests[1].conversationId).toBeUndefined()
+  await next.event('conversation', { conversationId: 'conv-102' })
+  await next.event('complete', { ...message('retry-answer', 'assistant', '恢复后的回答'), conversationId: 'conv-102' })
+  await next.end()
+  expect(wrapper.text()).toContain('恢复后的回答')
+})
+
+it.each(['空输入恢复', '正常新对话', '切换工作流'] as const)('%s不恢复旧问题或跨作用域保留草稿', async (when) => {
+  const { store, context } = await setup(when === '正常新对话')
+  const input = () => wrapper.get<HTMLTextAreaElement>('form textarea')
+  if (when !== '正常新对话') {
+    const failed = controlledStream()
+    await submit(firstPrompt)
+    await failed.end()
+  }
+  if (when !== '空输入恢复') await input().setValue(retryDraft)
+  const sent = requests.length
+  if (when === '切换工作流') {
+    const previousKey = conversationSessionKey(context.value)
+    store.workflowId = 'workflow-other'
+    await flushPromises()
+    expect(readConversationSelection(previousKey)).toBe('pending')
+    expect(readConversationSelection(conversationSessionKey(context.value))).toBeNull()
+  } else {
+    await startNew()
+  }
+  expect(input().element.value).toBe('')
+  expect(wrapper.text()).not.toContain(firstPrompt)
+  expect(requests).toHaveLength(sent)
 })
 
 it.each(['new', 'close', 'scope'] as const)('取消/切换（%s）后旧元数据、增量与 complete 不得污染当前会话', async (action) => {
