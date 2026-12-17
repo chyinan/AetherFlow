@@ -666,3 +666,42 @@ it('暖页关键词改后仍无匹配时，不额外清理运行状态或重读�
     clearCurrentRun.mockRestore()
   }
 })
+
+it('开发态 action 代理不应丢失同页冷加载目标，分页先到即可显示详情', async () => {
+  vi.stubEnv('NODE_ENV', 'development')
+  const waiting = hold<ReturnType<typeof dto>>()
+  try {
+    overrides[detail(1)] = () => waiting.response
+    const { run } = await setup('/runs/run-1')
+    expect(run.currentRun?.id).toBe('run-1')
+    expect(count(logs(1))).toBe(1)
+    expect(run.realtimeRunId).toBe('run-1')
+    expect(region().text()).toContain('已保存日志 1')
+  } finally {
+    waiting.resolve(dto(1))
+    await flushPromises()
+    vi.unstubAllEnvs()
+  }
+})
+
+it('开发态 action 代理不应让迟到分页覆盖已打开目标的名称或活动状态', async () => {
+  vi.stubEnv('NODE_ENV', 'development')
+  const waiting = hold<ReturnType<typeof page>>()
+  const running = hold<{ workflowId: string; runtimeState: string; progress: number }>()
+  try {
+    overrides[list] = () => waiting.response
+    overrides[detail(42)] = () => dto(42, '已确认的目标名称')
+    overrides[observation(42)] = () => running.response
+    const { run } = await setup('/runs/run-42')
+    expect(run.currentRun).toMatchObject({ workflowName: '已确认的目标名称', backendStatus: 'RUNNING' })
+    waiting.resolve(page(dto(42, '迟到侧栏摘要', 'WAITING')))
+    await flushPromises()
+    expect(run.currentRun).toMatchObject({ workflowName: '已确认的目标名称', backendStatus: 'RUNNING' })
+    expect(run.currentRun?.id).toBe('run-42')
+  } finally {
+    waiting.resolve(page())
+    running.resolve({ workflowId: '42', runtimeState: 'RUNNING', progress: 0.7 })
+    await flushPromises()
+    vi.unstubAllEnvs()
+  }
+})
