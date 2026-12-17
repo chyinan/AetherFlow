@@ -47,6 +47,7 @@ const { t } = useI18n()
 const activeTab = ref<'node' | 'tool'>('node')
 const search = ref('')
 const searchInput = ref<HTMLInputElement | null>(null)
+const menuPanel = ref<HTMLElement | null>(null)
 const searchLabel = computed(() => t(activeTab.value === 'node' ? 'workflow.catalog.searchNodes' : 'workflow.catalog.searchTools'))
 const previewedTemplate = ref<NodeTemplate | null>(null)
 
@@ -152,6 +153,7 @@ function onEscape(event: KeyboardEvent) {
 
 defineExpose({
   focusSearch: () => searchInput.value?.focus({ preventScroll: true }),
+  ownsFocus: () => menuPanel.value?.contains(document.activeElement) ?? false,
 })
 
 function selectTemplate(template: NodeTemplate) {
@@ -161,7 +163,7 @@ function selectTemplate(template: NodeTemplate) {
 </script>
 
 <template>
-  <div class="fixed z-40 flex items-start gap-2" :style="panelStyle" @click.stop @keydown.esc="onEscape">
+  <div ref="menuPanel" class="fixed z-40 flex items-start gap-2" :style="panelStyle" @click.stop @keydown.esc="onEscape">
     <section class="w-[288px] overflow-hidden rounded-xl border border-app-border bg-white shadow-panel">
       <div class="flex items-center justify-between border-b border-app-border px-3 pt-3">
         <div class="flex items-center gap-4">
