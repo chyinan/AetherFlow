@@ -960,6 +960,7 @@ export const zhCN = {
     rerunNone: '无',
     rerunRefresh: '重新预览',
     rerunSubmitting: '创建重跑中…',
+    rerunCloseDoesNotCancel: '关闭此窗口不会撤销已发送的重跑请求。',
     rerunConfirm: '确认范围并重跑',
     rerunFailed: '重跑失败，请重试',
     title: '运行',

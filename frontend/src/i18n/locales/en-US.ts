@@ -954,6 +954,7 @@ export const enUS = {
     rerunNone: 'None',
     rerunRefresh: 'Refresh preview',
     rerunSubmitting: 'Creating rerun…',
+    rerunCloseDoesNotCancel: 'Closing this dialog does not cancel the rerun request already sent.',
     rerunConfirm: 'Confirm scope and rerun',
     rerunFailed: 'Rerun failed. Please try again.',
     title: 'Runs',

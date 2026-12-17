@@ -956,6 +956,7 @@ export const jaJP = {
     rerunNone: 'なし',
     rerunRefresh: 'プレビューを更新',
     rerunSubmitting: '再実行を作成中…',
+    rerunCloseDoesNotCancel: 'このダイアログを閉じても、送信済みの再実行リクエストは取り消されません。',
     rerunConfirm: '範囲を確認して再実行',
     rerunFailed: '再実行に失敗しました。再試行してください。',
     title: '実行',
