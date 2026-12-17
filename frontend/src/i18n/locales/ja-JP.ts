@@ -594,6 +594,7 @@ export const jaJP = {
       },
       submissionMethod: '提出方法',
       submissionMethodHint: '人による承認リクエストの送信先を選択します。',
+      humanMethodRequired: '通知方法を少なくとも1つ残してください。現在の方法を無効にする前に、別の方法を有効にしてください。',
       webappMethod: 'アプリ内承認',
       webappHint: 'AetherFlow Web アプリの承認画面に表示し、ログインユーザーが処理します。',
       telegramHint: 'Telegram Bot で承認リクエストを送信します。',

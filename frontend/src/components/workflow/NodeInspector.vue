@@ -31,7 +31,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
@@ -781,23 +781,29 @@ function handleStructuredConfigInput(key: string, event: Event) {
   }
 }
 
-function selectedHumanMethods() {
-  return textConfig('methods', 'webapp,telegram')
-    .split(',')
-    .map((method) => method.trim())
-    .filter(Boolean)
-}
+const humanMethods = computed(() => textConfig('methods', 'webapp,telegram')
+  .split(',')
+  .map((method) => method.trim())
+  .filter(Boolean))
+const humanMethodRequiredId = useId()
 
 function isHumanMethodSelected(method: string) {
-  return selectedHumanMethods().includes(method)
+  return humanMethods.value.includes(method)
+}
+
+function isLastHumanMethod(method: string) {
+  const methods = humanMethods.value
+  return methods.length > 0 && methods.every((item) => item === method)
 }
 
 function toggleHumanMethod(method: string) {
-  const methods = selectedHumanMethods()
+  // 至少保留一种渠道：无效点击不更新配置，也不产生未保存状态或撤销记录。
+  if (isLastHumanMethod(method)) return
+  const methods = humanMethods.value
   const nextMethods = isHumanMethodSelected(method)
     ? methods.filter((item) => item !== method)
     : [...methods, method]
-  updateConfig('methods', (nextMethods.length > 0 ? nextMethods : [method]).join(','))
+  updateConfig('methods', nextMethods.join(','))
 }
 
 function closeInspector() {
@@ -1639,8 +1645,11 @@ onMounted(() => {
             <div class="rounded-xl border border-app-border bg-white shadow-sm">
               <button
                 type="button"
-                class="flex w-full items-center gap-3 border-b border-app-border p-4 text-left transition hover:bg-primary-soft/30"
+                class="flex w-full items-center gap-3 border-b border-app-border p-4 text-left transition hover:bg-primary-soft/30 aria-disabled:cursor-not-allowed"
                 :class="isHumanMethodSelected('webapp') ? 'bg-primary-soft/30' : ''"
+                :aria-pressed="isHumanMethodSelected('webapp')"
+                :aria-disabled="isLastHumanMethod('webapp') || undefined"
+                :aria-describedby="isLastHumanMethod('webapp') ? humanMethodRequiredId : undefined"
                 @click="toggleHumanMethod('webapp')"
               >
                 <span class="grid h-9 w-9 place-items-center rounded-lg bg-primary text-white"><MessageSquare class="h-4 w-4" /></span>
@@ -1648,12 +1657,15 @@ onMounted(() => {
                   <span class="block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.webappMethod') }}</span>
                   <span class="text-xs leading-5 text-text-secondary">{{ t('workflow.inspector.webappHint') }}</span>
                 </span>
-                <span v-if="isHumanMethodSelected('webapp')" class="rounded-md bg-primary px-2 py-1 text-xs font-semibold text-white">{{ t('status.active') }}</span>
+                <span v-if="isHumanMethodSelected('webapp')" aria-hidden="true" class="rounded-md bg-primary px-2 py-1 text-xs font-semibold text-white">{{ t('status.active') }}</span>
               </button>
               <button
                 type="button"
-                class="flex w-full items-center gap-3 border-b border-app-border p-4 text-left transition hover:bg-primary-soft/30"
+                class="flex w-full items-center gap-3 border-b border-app-border p-4 text-left transition hover:bg-primary-soft/30 aria-disabled:cursor-not-allowed"
                 :class="isHumanMethodSelected('telegram') ? 'bg-primary-soft/30' : ''"
+                :aria-pressed="isHumanMethodSelected('telegram')"
+                :aria-disabled="isLastHumanMethod('telegram') || undefined"
+                :aria-describedby="isLastHumanMethod('telegram') ? humanMethodRequiredId : undefined"
                 @click="toggleHumanMethod('telegram')"
               >
                 <span class="grid h-9 w-9 place-items-center rounded-lg bg-primary text-white"><Send class="h-4 w-4" /></span>
@@ -1661,9 +1673,10 @@ onMounted(() => {
                   <span class="block text-sm font-semibold text-text-primary">Telegram</span>
                   <span class="text-xs leading-5 text-text-secondary">{{ t('workflow.inspector.telegramHint') }}</span>
                 </span>
-                <span v-if="isHumanMethodSelected('telegram')" class="rounded-md bg-primary px-2 py-1 text-xs font-semibold text-white">{{ t('status.active') }}</span>
+                <span v-if="isHumanMethodSelected('telegram')" aria-hidden="true" class="rounded-md bg-primary px-2 py-1 text-xs font-semibold text-white">{{ t('status.active') }}</span>
               </button>
             </div>
+            <p v-if="isLastHumanMethod('webapp') || isLastHumanMethod('telegram')" :id="humanMethodRequiredId" class="mt-2 text-xs text-text-muted">{{ t('workflow.inspector.humanMethodRequired') }}</p>
           </div>
           <div>
             <p class="mb-2 text-sm font-semibold text-text-primary">{{ t('workflow.inspector.outputVariables') }}</p>
