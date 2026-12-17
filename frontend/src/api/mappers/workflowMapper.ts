@@ -2,7 +2,7 @@
 import { toRaw } from 'vue'
 import type { WorkflowDefinitionDTO } from '@/api/modules/workflow'
 import type { WorkflowDefinition, WorkflowGraphEdge, WorkflowGraphNode } from '@/types/workflow'
-import { classifierRoutes, OutputNameConflictError } from '../../utils/workflowNodeConfig.ts'
+import { classifierRoutes, OutputNameConflictError, variableAggregateInputs } from '../../utils/workflowNodeConfig.ts'
 import { assertLoopBindingNames } from '../../utils/loopBindingNames.ts'
 import { ComfySeedRangeError, hasExplicitComfySeedBinding, parseExactImageSeed, usesExactComfySeed } from '../../utils/comfySeed.ts'
 
@@ -182,20 +182,6 @@ function validCanvasPosition(value: WorkflowGraphNode['position']) {
   return Number.isFinite(value.x) && Number.isFinite(value.y)
     ? { x: value.x, y: value.y }
     : undefined
-}
-
-function stringList(value: unknown) {
-  if (Array.isArray(value)) {
-    return value.map((item) => String(item).trim()).filter(Boolean)
-  }
-  if (typeof value !== 'string') {
-    return []
-  }
-  const normalized = stringValue(value)
-  if (!normalized) {
-    return []
-  }
-  return normalized.split(',').map((item) => item.trim()).filter(Boolean)
 }
 
 interface BranchRoutingConfig {
@@ -675,11 +661,8 @@ function normalizeTemplateTransformConfig(config: Record<string, unknown>, nextN
 }
 
 function normalizeVariableAggregateConfig(config: Record<string, unknown>, nextNodes: string[]) {
-  const variables = stringList(config.variables)
-  const fallbackVariable = optionalString(config.variable)
-
   return withNextNodes({
-    variables: variables.length > 0 ? variables : fallbackVariable ? [fallbackVariable] : [],
+    variables: variableAggregateInputs(config).names,
     outputVariable: stringValue(config.outputVariable, 'merged'),
     strategy: stringValue(config.strategy, 'merge'),
   }, nextNodes)

@@ -63,9 +63,9 @@ describe('节点配置与后端执行语义一致', () => {
     const source = readFileSync(fileURLToPath(new URL('./NodeInspector.vue', import.meta.url)), 'utf8')
 
     expect(source).not.toContain("selectedKind === 'variable-assigner' || selectedKind === 'variable-aggregate'")
-    expect(source).toContain("selectedKind === 'variable-aggregate'")
-    expect(source).toContain("textConfig('variables'")
-    expect(source).toContain("textConfig('outputVariable'")
+    const panel = source.slice(source.indexOf("selectedKind === 'variable-aggregate'"), source.indexOf("selectedKind === 'parameter-extractor'"))
+    expect(panel).toContain('data-config-field="variables" :value="variableAggregateDraft" @input="handleVariableAggregateInputs"')
+    expect(panel).toContain("textConfig('outputVariable'")
   })
 
   it('赋值器明确区分固定字符串、JSON 字面值和来源变量', () => {
