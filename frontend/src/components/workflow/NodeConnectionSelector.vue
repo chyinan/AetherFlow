@@ -18,6 +18,7 @@ const emit = defineEmits<{
   apply: [connection: { connectionId: string | undefined; provider: ImageConnectionProvider }, nodeId: string]
   updateConfig: [key: string, value: unknown]
   saved: []
+  wizardOpened: []
   locateConfig: [field: string, nodeId: string]
 }>()
 const { t } = useI18n({ useScope: 'local', messages: nodeConnectionMessages })
@@ -214,6 +215,7 @@ async function showWizard(connection?: NodeConnection) {
   form.provider = connection?.provider ?? provider.value
   form.baseUrl = connection?.baseUrl ?? ''
   open.value = true
+  emit('wizardOpened')
   await nextTick()
   if (open.value) nameInput.value?.focus()
 }

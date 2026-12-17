@@ -234,6 +234,10 @@ function noteWorkflowTemplateInput(event: Event) {
     workflowTemplateInputRevision += 1
   }
 }
+function noteConnectionWizardOpen() {
+  // 用户先打开了新的模态表单，迟到的模板列表只更新缓存，不应打断连接配置。
+  workflowTemplateInputRevision += 1
+}
 function closeWorkflowTemplatePicker() {
   workflowTemplatePickerIntent = null
   showingWorkflowTemplates.value = false
@@ -1809,7 +1813,7 @@ function handleCopilotCanvasEdit(request: CopilotWorkflowDraftApplyRequest) {
         @compositionstart.capture="noteWorkflowTemplateInput"
       >
       <WorkflowCanvas ref="canvasRef" />
-      <NodeInspector @open-copilot="openCopilot" @open-logs="openRunConsole" />
+      <NodeInspector @open-copilot="openCopilot" @open-logs="openRunConsole" @open-connection-wizard="noteConnectionWizardOpen" />
 
       <Transition
         enter-active-class="transition duration-200 ease-out"
