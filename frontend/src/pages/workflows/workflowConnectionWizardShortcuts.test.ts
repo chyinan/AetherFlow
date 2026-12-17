@@ -16,14 +16,14 @@ import type { NodeConnection, NodeConnectionProbe } from '@/api/modules/nodeConn
 import type { WorkflowDefinition } from '@/types/workflow'
 import WorkflowPage from './WorkflowPage.vue'
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), getWorkflow: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), getWorkflow: vi.fn(), listWorkflowTemplates: vi.fn() }))
 vi.mock('@/api/client/apiClient', () => ({
   apiClient: { get: api.get, post: api.post, put: api.put },
   setUnauthorizedSessionRefresher: vi.fn(), setUnauthorizedHandler: vi.fn(),
 }))
 vi.mock('@/services/api/workflowApi', async original => ({
   ...await original<typeof import('@/services/api/workflowApi')>(),
-  workflowApi: { getWorkflow: api.getWorkflow },
+  workflowApi: { getWorkflow: api.getWorkflow, listWorkflowTemplates: api.listWorkflowTemplates },
 }))
 
 const profile: NodeConnection = {
@@ -205,6 +205,43 @@ describe('节点连接向导隔离工作流的撤销重做', () => {
     } finally {
       window.removeEventListener('keydown', unrelated)
     }
+  })
+
+  it('模板列表迟到时不覆盖已打开的节点连接向导，关闭向导后可主动重开模板', async () => {
+    const { store, opener } = await setup()
+    const template: WorkflowDefinition = {
+      id: 'summary', name: '编辑器测试模板', nodes: [], edges: [],
+    }
+    let resolveList!: (templates: WorkflowDefinition[]) => void
+    const delayedList = new Promise<WorkflowDefinition[]>(resolve => { resolveList = resolve })
+    api.listWorkflowTemplates.mockReturnValueOnce(delayedList).mockResolvedValueOnce([template])
+    const trigger = wrapper!.get<HTMLButtonElement>('[data-action="workflow-templates"]')
+    trigger.element.focus()
+    await trigger.trigger('click')
+    await flushPromises()
+    expect(api.listWorkflowTemplates).toHaveBeenCalledTimes(1)
+    expect(trigger.element.disabled).toBe(true)
+
+    await openWizard(opener)
+    const nameInput = field<HTMLInputElement>('connection-name')
+    const graph = store.nodes.map(node => [node.id, node.data.config])
+    resolveList([template])
+    await flushPromises()
+    expect.soft(wrapper!.find('[aria-labelledby="workflow-template-title"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(nameInput)
+    expect(nameInput.value).toBe(name)
+    expect(store.nodes.map(node => [node.id, node.data.config])).toEqual(graph)
+    expect(api.post).not.toHaveBeenCalled()
+
+    field<HTMLButtonElement>('cancel-connection').click()
+    await flushPromises()
+    expect(dialog()).toBeNull()
+    expect(wrapper!.find('[aria-labelledby="workflow-template-title"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(opener)
+    await trigger.trigger('click')
+    await flushPromises()
+    expect(api.listWorkflowTemplates).toHaveBeenCalledTimes(2)
+    expect(wrapper!.get('[aria-labelledby="workflow-template-title"]').text()).toContain(template.name)
   })
 
   it('测试成功后在保存按钮上按撤销不破坏通过的测试，可显式保存并应用一次', async () => {

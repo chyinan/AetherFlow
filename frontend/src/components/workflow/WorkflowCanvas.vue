@@ -156,6 +156,23 @@ function openAddMenu(nodeId: string, event: MouseEvent) {
   }
 }
 
+// 撤销等图编辑可以移除源节点，不再保留无法添加的菜单。
+watch(() => {
+  const menu = addMenu.value
+  return menu && !workflowStore.nodes.some(node => node.id === menu.sourceNodeId) ? menu : null
+}, async (menu) => {
+  if (!menu) return
+  const activeElement = document.activeElement
+  const restoreFocus = (activeElement !== null && activeElement === menu.opener) || addMenuComponent.value?.ownsFocus()
+  addMenu.value = null
+  if (!restoreFocus) return
+  await nextTick()
+  // 有其它控件接手焦点或新菜单已打开时，不抢回焦点。
+  if (!addMenu.value && document.activeElement === document.body) {
+    nodeSearchInput.value?.focus({ preventScroll: true })
+  }
+})
+
 async function closeAddMenu() {
   const opener = addMenu.value?.opener
   addMenu.value = null

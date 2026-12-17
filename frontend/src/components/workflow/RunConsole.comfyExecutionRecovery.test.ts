@@ -54,6 +54,29 @@ it.each([
   expect(JSON.parse(String(dto.nodes[0]!.config!.workflowJson))).toEqual(replacement)
   expect(dto.nodes[0]!.config!.workflow).toEqual(source)
 })
+it.each([undefined, null, '', '  '])('放大节点 provider=%s 时仍定位默认 ComfyUI 的执行图', async provider => {
+  const config = { workflow: source, workflowJson: oldGraph, ...(provider === undefined ? {} : { provider }) }
+  const store = await setup(config, 'QUEUE', 'REJECTED', 'workflow', 'upscale')
+  const field = wrapper!.get<HTMLTextAreaElement>('[data-config-field="workflowJson"]')
+  expect(document.activeElement).toBe(field.element)
+  await field.setValue(JSON.stringify(replacement)); await field.trigger('change')
+  const dto = mapWorkflowToDefinitionDTO({ id: store.workflowId, name: store.workflowName, nodes: store.nodes, edges: store.edges })
+  expect(dto.nodes[0]!.config!.provider).toBe('COMFYUI')
+  expect(JSON.parse(String(dto.nodes[0]!.config!.workflowJson))).toEqual(replacement)
+  expect(dto.nodes[0]!.config!.workflow).toEqual(source)
+})
+it('使用默认服务商的放大节点明确清空时仍定位空执行图', async () => {
+  await setup({ workflow: source, workflowJson: '' }, 'QUEUE', 'REJECTED', 'workflow', 'upscale')
+  expect(document.activeElement).toBe(wrapper!.get('[data-config-field="workflowJson"]').element)
+})
+it('使用默认服务商的放大节点没有执行图时仍定位旧别名', async () => {
+  await setup({ workflow: oldGraph }, 'QUEUE', 'REJECTED', 'workflow', 'upscale')
+  expect(document.activeElement).toBe(wrapper!.get('[data-config-field="workflow"]').element)
+})
+it('已切换到其他服务的放大节点不把旧 ComfyUI 失败重定向到执行图', async () => {
+  await setup({ provider: 'SD_WEBUI', workflow: source, workflowJson: oldGraph }, 'QUEUE', 'REJECTED', 'workflow', 'upscale')
+  expect(document.activeElement).toBe(wrapper!.get('[data-config-field="workflow"]').element)
+})
 it.each([undefined, null])('旧配置 workflowJson=%s 时继续定位 workflow 别名', async workflowJson => {
   await setup({ provider: 'COMFYUI', mode: 'workflow', workflow: oldGraph, workflowJson })
   expect(document.activeElement).toBe(wrapper!.get('[data-config-field="workflow"]').element)

@@ -1,8 +1,9 @@
 // pattern: Functional Core
 import { toRaw } from 'vue'
+import { parseVariableAssignerJson, VariableAssignerJsonPrecisionError } from '../../utils/variableAssignerJson.ts'
 import type { WorkflowDefinitionDTO } from '@/api/modules/workflow'
 import type { WorkflowDefinition, WorkflowGraphEdge, WorkflowGraphNode } from '@/types/workflow'
-import { classifierRoutes, OutputNameConflictError } from '../../utils/workflowNodeConfig.ts'
+import { classifierRoutes, OutputNameConflictError, variableAggregateInputs } from '../../utils/workflowNodeConfig.ts'
 import { assertLoopBindingNames } from '../../utils/loopBindingNames.ts'
 import { ComfySeedRangeError, hasExplicitComfySeedBinding, parseExactImageSeed, usesExactComfySeed } from '../../utils/comfySeed.ts'
 
@@ -182,20 +183,6 @@ function validCanvasPosition(value: WorkflowGraphNode['position']) {
   return Number.isFinite(value.x) && Number.isFinite(value.y)
     ? { x: value.x, y: value.y }
     : undefined
-}
-
-function stringList(value: unknown) {
-  if (Array.isArray(value)) {
-    return value.map((item) => String(item).trim()).filter(Boolean)
-  }
-  if (typeof value !== 'string') {
-    return []
-  }
-  const normalized = stringValue(value)
-  if (!normalized) {
-    return []
-  }
-  return normalized.split(',').map((item) => item.trim()).filter(Boolean)
 }
 
 interface BranchRoutingConfig {
@@ -613,16 +600,24 @@ function normalizeHumanConfig(config: Record<string, unknown>, nextNodes: string
   }, nextNodes)
 }
 
+export function normalizeLoopMaxIterations(kind: 'loop' | 'iteration', value: unknown) {
+  return Math.max(0, Math.floor(numberValue(value, kind === 'iteration' ? 12 : 10)))
+}
+
+export function normalizeIterationConcurrency(value: unknown) {
+  return Math.min(8, Math.max(1, Math.floor(numberValue(value, 1))))
+}
+
 function normalizeIterationConfig(config: Record<string, unknown>, nextNodes: string[]) {
   const normalized = withNextNodes({
     ...(Array.isArray(config.bodyNodes) ? { bodyNodes: cloneConfigValue(config.bodyNodes) } : {}),
     itemVariable: stringValue(config.itemVariable, 'item'),
     indexVariable: stringValue(config.indexVariable, 'iterationIndex'),
-    concurrency: Math.min(8, Math.max(1, Math.floor(numberValue(config.concurrency, 1)))),
+    concurrency: normalizeIterationConcurrency(config.concurrency),
     failureStrategy: stringValue(config.failureStrategy, 'STOP'),
     inputVariable: stringValue(config.inputVariable ?? config.input, 'items'),
     outputVariable: stringValue(config.outputVariable ?? config.output, 'iterationItems'),
-    maxIterations: Math.max(0, Math.floor(numberValue(config.maxIterations, 12))),
+    maxIterations: normalizeLoopMaxIterations('iteration', config.maxIterations),
     parallel: booleanValue(config.parallel, true),
     maxParallelism: Math.max(1, Math.floor(numberValue(config.maxParallelism, 10))),
     errorMode: stringValue(config.errorMode, 'stop'),
@@ -638,7 +633,7 @@ function normalizeLoopConfig(config: Record<string, unknown>, nextNodes: string[
     indexVariable: stringValue(config.indexVariable, 'loopIteration'),
     inputVariable: stringValue(config.inputVariable ?? config.input, 'state'),
     outputVariable: stringValue(config.outputVariable ?? config.output, 'loopState'),
-    maxIterations: Math.max(0, Math.floor(numberValue(config.maxIterations, 10))),
+    maxIterations: normalizeLoopMaxIterations('loop', config.maxIterations),
     stopWhen: stringValue(config.stopWhen, 'done'),
     parallel: booleanValue(config.parallel, true),
     maxParallelism: Math.max(1, Math.floor(numberValue(config.maxParallelism, 10))),
@@ -675,11 +670,8 @@ function normalizeTemplateTransformConfig(config: Record<string, unknown>, nextN
 }
 
 function normalizeVariableAggregateConfig(config: Record<string, unknown>, nextNodes: string[]) {
-  const variables = stringList(config.variables)
-  const fallbackVariable = optionalString(config.variable)
-
   return withNextNodes({
-    variables: variables.length > 0 ? variables : fallbackVariable ? [fallbackVariable] : [],
+    variables: variableAggregateInputs(config).names,
     outputVariable: stringValue(config.outputVariable, 'merged'),
     strategy: stringValue(config.strategy, 'merge'),
   }, nextNodes)
@@ -698,8 +690,9 @@ function normalizeVariableAssignerValue(config: Record<string, unknown>) {
   }
   let parsed: unknown
   try {
-    parsed = JSON.parse(config.valueJsonText)
-  } catch {
+    parsed = parseVariableAssignerJson(config.valueJsonText)
+  } catch (error) {
+    if (error instanceof VariableAssignerJsonPrecisionError) throw error
     throw new Error('VARIABLE_ASSIGNER value must be valid JSON')
   }
   return cloneConfigValue(parsed)

@@ -104,8 +104,9 @@ async function locatePreflightIssue(issue: PreflightIssue) {
   if (issue.field) requestNodeConfigFieldFocus(issue.nodeId, issue.field)
 }
 const showCopilot = ref(false)
-// 面板关闭会卸载组件；仅在当前编辑页保留用户主动选择的模型。
+// 面板关闭会卸载组件；当前编辑页仅在内存中保留模型选择和尚未发送的输入。
 const copilotModelPreference = ref('')
+const copilotComposerDraft = ref('')
 const editorInteractionRevision = ref(0)
 function noteEditorInteraction() {
   editorInteractionRevision.value += 1
@@ -127,7 +128,8 @@ async function locateSourceRunNode(nodeId: string, automaticRevision?: number) {
 const showRunConsole = ref(false)
 const startingRun = ref(false)
 const runPromptValues = ref<Record<string, string>>({})
-const runPromptInputError = ref('')
+const runPromptValidationActive = ref(false)
+const runPromptInputErrorId = useId()
 const importingComfyUi = ref(false)
 const projectListLoadError = ref<string | null>(null)
 const projectListLoading = ref(false)
@@ -233,6 +235,10 @@ function noteWorkflowTemplateInput(event: Event) {
     workflowTemplateInputRevision += 1
   }
 }
+function noteConnectionWizardOpen() {
+  // 用户先打开了新的模态表单，迟到的模板列表只更新缓存，不应打断连接配置。
+  workflowTemplateInputRevision += 1
+}
 function closeWorkflowTemplatePicker() {
   workflowTemplatePickerIntent = null
   showingWorkflowTemplates.value = false
@@ -294,10 +300,22 @@ const runPromptInputs = computed(() => {
   return [...required.values()]
 })
 
+const missingRunPromptVariable = computed(() =>
+  runPromptInputs.value.find(({ variable }) => !runPromptValues.value[variable]?.trim())?.variable,
+)
+const invalidRunPromptVariable = computed(() => runPromptValidationActive.value ? missingRunPromptVariable.value : undefined)
+const runPromptInputError = computed(() => invalidRunPromptVariable.value
+  ? t('workflow.runPromptInputRequired', { variable: invalidRunPromptVariable.value }) : '')
+
+watch(missingRunPromptVariable, (variable) => {
+  // 本次运行的必填项补齐后，后续编辑等待下一次显式运行再提示。
+  if (!variable) runPromptValidationActive.value = false
+}, { flush: 'sync' })
+
 watch(() => String(route.params.id ?? 'new'), (next, previous) => {
   if (next === previous || (previous === 'new' && next === workflowStore.workflowId)) return
   runPromptValues.value = {}
-  runPromptInputError.value = ''
+  runPromptValidationActive.value = false
 }, { flush: 'sync' })
 
 function updateRunPromptValue(variable: string, event: Event) {
@@ -305,7 +323,6 @@ function updateRunPromptValue(variable: string, event: Event) {
     ...runPromptValues.value,
     [variable]: (event.target as HTMLTextAreaElement).value,
   }
-  if (runPromptValues.value[variable]?.trim()) runPromptInputError.value = ''
 }
 
 function promptRunVariables() {
@@ -486,9 +503,10 @@ async function handleComfyUiFileChange(event: Event) {
       && (document.activeElement === opener || document.activeElement === document.body)
 
     workflowStore.resetToEmptyWorkflow()
-    // 导入替换整张画布，但地址可能不变；不要把旧图的临时运行输入带给新图。
+    // 导入替换整张画布，但地址可能不变；不把旧图的输入带给新图。
+    copilotComposerDraft.value = ''
     runPromptValues.value = {}
-    runPromptInputError.value = ''
+    runPromptValidationActive.value = false
     workflowStore.workflowName = imported.name
     workflowStore.projectId = imported.projectId ?? projectId ?? null
     // 节点和连线属于同一次导入，不能在撤销历史中产生断开的中间画布。
@@ -618,24 +636,30 @@ async function loadRouteWorkflow(workflowId: string) {
       }
     }
   }
-  if (!await restoreWorkflowRun(loadSequence, workflowId)) return false
   const selectedNodeStillExists = workflowStore.nodes.some((node) => node.id === uiStore.selectedNodeId)
   if (!selectedNodeStillExists) {
     uiStore.setSelectedNode(workflowStore.nodes[0]?.id ?? null)
   }
-  return true
+  return restoreWorkflowRun(loadSequence, workflowId)
 }
 
 async function restoreWorkflowRun(loadSequence: number, routeId: string) {
   const { workflowId, backendDefinitionId } = workflowStore
-  await runStore.selectRunForWorkflow(workflowId, backendDefinitionId)
-  if (!ownsWorkflowLoad(loadSequence, routeId) || workflowStore.workflowId !== workflowId
-    || workflowStore.backendDefinitionId !== backendDefinitionId) return false
-
-  currentWorkflowRun.value?.nodeStates.forEach((node) => {
-    workflowStore.updateNodeStatus(node.nodeId, node.status, node.durationMs)
+  const syncCurrentRun = () => {
+    if (!ownsWorkflowLoad(loadSequence, routeId) || workflowStore.workflowId !== workflowId
+      || workflowStore.backendDefinitionId !== backendDefinitionId) return false
+    currentWorkflowRun.value?.nodeStates.forEach((node) => {
+      workflowStore.updateNodeStatus(node.nodeId, node.status, node.durationMs)
+    })
+    return true
+  }
+  await runStore.selectRunForWorkflow(workflowId, backendDefinitionId, {
+    // 确认当前运行后即可编辑；归档日志和详情恢复仍按原顺序在后台完成。
+    onSelectionReady: () => {
+      if (initializingWorkflow.value && syncCurrentRun()) void finishWorkflowInitialization(routeId, loadSequence)
+    },
   })
-  return true
+  return syncCurrentRun()
 }
 
 function retryWorkflowRunLookup() {
@@ -655,7 +679,7 @@ async function retryLoadWorkflow() {
 async function finishWorkflowInitialization(workflowId: string, loadSequence: number) {
   await initialWorkflowResources
   // 初次初始化属于当前定义。离开 A 后，不让 A 未完成的请求继续挡住 B。
-  if (ownsWorkflowLoad(loadSequence, workflowId)) initializingWorkflow.value = false
+  if (initializingWorkflow.value && ownsWorkflowLoad(loadSequence, workflowId)) initializingWorkflow.value = false
 }
 
 async function finishRouteWorkflowOpen(workflowId: string, load: Promise<boolean>, subscribeWhenLoaded = false) {
@@ -1064,6 +1088,7 @@ watch(
     // 保存或 Run 仅规范化当前画布地址时，不能重新加载覆盖较新的编辑。
     if (activeRunStart?.canonicalRoute === route.fullPath || ownsSaveNavigation(route.fullPath)) return
     copilotModelPreference.value = ''
+    copilotComposerDraft.value = ''
     workflowLoadRetry.value = null
     if (!hasWorkflowContext.value) {
       initializingWorkflow.value = false
@@ -1287,8 +1312,9 @@ function applyWorkflowTemplate(template: (typeof workflowStore.workflowTemplates
   }
   showComfyUiDraftReady.value = false
   workflowStore.useWorkflowTemplate(template)
+  copilotComposerDraft.value = ''
   runPromptValues.value = {}
-  runPromptInputError.value = ''
+  runPromptValidationActive.value = false
   showStarterGuide.value = supportsStarterGuide.value
   uiStore.setSelectedNode(workflowStore.nodes[0]?.id ?? null)
   closeWorkflowTemplatePicker()
@@ -1343,12 +1369,11 @@ async function startRun(event: MouseEvent) {
 
   const opener = event.currentTarget as HTMLButtonElement
   if (blockInvalidRunInput(opener)) return
-  const missingPromptInput = runPromptInputs.value.find(({ variable }) => !runPromptValues.value[variable]?.trim())
-  if (missingPromptInput) {
-    runPromptInputError.value = t('workflow.runPromptInputRequired', { variable: missingPromptInput.variable })
+  if (missingRunPromptVariable.value) {
+    runPromptValidationActive.value = true
     return
   }
-  runPromptInputError.value = ''
+  runPromptValidationActive.value = false
   const promptVariables = promptRunVariables()
   startingRun.value = true
   const operation = {
@@ -1780,13 +1805,15 @@ function handleCopilotCanvasEdit(request: CopilotWorkflowDraftApplyRequest) {
           class="min-h-24 w-full resize-y rounded-lg border border-app-border bg-app-bg2 px-3 py-3 text-sm outline-none focus:border-primary disabled:opacity-60"
           :aria-label="t('workflow.runPromptInputLabel', { variable: input.variable })"
           :data-run-input="input.variable"
+          :aria-invalid="invalidRunPromptVariable === input.variable || undefined"
+          :aria-describedby="invalidRunPromptVariable === input.variable ? runPromptInputErrorId : undefined"
           :disabled="runButtonBusy || workflowStore.saving"
           :value="runPromptValues[input.variable] ?? ''"
           @input="updateRunPromptValue(input.variable, $event)"
         />
         <p class="mt-1 text-xs text-text-muted">{{ input.nodeLabels.join(', ') }}</p>
       </label>
-      <p v-if="runPromptInputError" data-run-input-error role="alert" class="text-sm text-status-error">{{ runPromptInputError }}</p>
+      <p v-if="runPromptInputError" :id="runPromptInputErrorId" data-run-input-error role="alert" class="text-sm text-status-error">{{ runPromptInputError }}</p>
     </section>
 
     <div :inert="showingWorkflowTemplates || undefined" class="max-h-[45vh] overflow-y-auto"><RunNodeRecoveryBanner v-if="route.query.sourceRunId || route.query.nodeId" :workflow-id="workflowStore.workflowId" :definition-id="workflowStore.backendDefinitionId" :version="workflowStore.backendVersion" :nodes="workflowStore.nodes" :node-id="routeQueryString(route.query.nodeId)" :source-run-id="routeQueryString(route.query.sourceRunId)" :return-location="routeQueryString(route.query.runReturnLocation)" :interaction-revision="editorInteractionRevision" @auto-locate="locateSourceRunNode" @locate="locateSourceRunNode" /><WorkflowStarterGuide v-if="showStarterGuide && supportsStarterGuide" :id="starterGuideId" :nodes="workflowStore.nodes" :run="currentWorkflowRun" :busy="runButtonBusy || workflowStore.saving" @locate="locateStarterNode" @run="startGuidedRun" @results="openGuidedResults" @close="hideStarterGuide" /><WorkflowPreflight v-if="showPreflight" :id="preflightId" ref="preflightPanel" :issues="preflightIssues" @close="closePreflight" @locate="locatePreflightIssue" /></div>
@@ -1799,7 +1826,7 @@ function handleCopilotCanvasEdit(request: CopilotWorkflowDraftApplyRequest) {
         @compositionstart.capture="noteWorkflowTemplateInput"
       >
       <WorkflowCanvas ref="canvasRef" />
-      <NodeInspector @open-copilot="openCopilot" @open-logs="openRunConsole" />
+      <NodeInspector @open-copilot="openCopilot" @open-logs="openRunConsole" @open-connection-wizard="noteConnectionWizardOpen" />
 
       <Transition
         enter-active-class="transition duration-200 ease-out"
@@ -1812,6 +1839,7 @@ function handleCopilotCanvasEdit(request: CopilotWorkflowDraftApplyRequest) {
         <div v-if="showCopilot" class="absolute inset-y-0 right-0 z-30 w-[min(390px,calc(100%-1rem))] border-l border-app-border bg-white shadow-panel">
           <AICopilotPanel
             v-model:model-preference="copilotModelPreference"
+            v-model:composer-draft="copilotComposerDraft"
             :context="copilotContext"
             :apply-workflow-draft="handleCopilotWorkflowDraft"
             :apply-canvas-edit="handleCopilotCanvasEdit"

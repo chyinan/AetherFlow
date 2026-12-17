@@ -399,6 +399,76 @@ describe('节点连接向导', () => {
     expect(wrapper.get('[data-testid="apply-checkpoint-field-required"]').text()).toContain('current-model')
     expect(wrapper.text()).not.toContain('old-model'); expect(wrapper.emitted('updateConfig')).toBeUndefined()
   })
+  it.each(['目录失败', '诊断失败', '诊断成功'] as const)('主动重测时保留键盘入口且不重复读取：%s', async (outcome) => {
+    const wrapper = render({ provider: 'COMFYUI', connectionId: saved.id })
+    await flushPromises()
+    const catalog = deferred<{ connections: NodeConnection[] }>()
+    const diagnostic = deferred<NodeConnectionProbe>()
+    mocks.getNodeConnections.mockReturnValueOnce(catalog.promise)
+    if (outcome !== '目录失败') mocks.probeSavedNodeConnection.mockReturnValueOnce(diagnostic.promise)
+
+    const refresh = wrapper.get<HTMLButtonElement>('[data-testid="refresh-connection"]').element
+    const other = wrapper.get<HTMLButtonElement>('[data-testid="add-connection"]').element
+    refresh.focus()
+    refresh.click()
+    await flushPromises()
+
+    function verifyPending() {
+      expect.soft(refresh.disabled).toBe(false)
+      expect.soft(refresh.getAttribute('aria-disabled')).toBe('true')
+      // jsdom 不执行 Tab 默认动作；确认用户离开之后还能再次聚焦这个原生按钮。
+      other.focus()
+      refresh.focus()
+      expect.soft(document.activeElement).toBe(refresh)
+      for (const key of ['Enter', ' ']) {
+        const activation = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        refresh.dispatchEvent(activation)
+        expect.soft(activation.defaultPrevented).toBe(true)
+      }
+      // 模拟已经排队的点击，验证处理器而非 DOM 渲染阻止重复请求。
+      refresh.click()
+      refresh.click()
+      expect(mocks.getNodeConnections).toHaveBeenCalledTimes(2)
+    }
+
+    verifyPending()
+    if (outcome === '目录失败') {
+      catalog.reject(new Error('目录暂不可用'))
+    } else {
+      catalog.resolve({ connections: [saved] })
+      await flushPromises()
+      expect(wrapper.find('[data-testid="cancel-current-test"]').exists()).toBe(true)
+      verifyPending()
+      if (outcome === '诊断失败') diagnostic.reject(new Error('诊断暂不可用'))
+      else {
+        other.focus()
+        diagnostic.resolve(probe({ message: '当前诊断成功' }))
+      }
+    }
+    await flushPromises()
+
+    expect(wrapper.text()).toContain({
+      目录失败: '目录暂不可用', 诊断失败: '诊断暂不可用', 诊断成功: '当前诊断成功',
+    }[outcome])
+    expect(document.activeElement).toBe(outcome === '诊断成功' ? other : refresh)
+    expect(refresh.getAttribute('aria-disabled')).toBeNull()
+    expect(mocks.probeSavedNodeConnection).toHaveBeenCalledTimes(outcome === '目录失败' ? 1 : 2)
+    expect(wrapper.emitted('apply')).toBeUndefined()
+    expect(wrapper.emitted('updateConfig')).toBeUndefined()
+
+    if (outcome !== '诊断成功') {
+      const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+      refresh.dispatchEvent(held)
+      expect(held.defaultPrevented).toBe(true)
+      const fresh = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      refresh.dispatchEvent(fresh)
+      expect(fresh.defaultPrevented).toBe(false)
+      refresh.click()
+      await flushPromises()
+      expect(mocks.getNodeConnections).toHaveBeenCalledTimes(3)
+      expect(wrapper.get('[data-testid="selected-status"]').text()).toContain(probe().message)
+    }
+  })
   it.each(['取消', '成功', '失败'] as const)('当前连接测试%s后，焦点从移除的取消按钮回到重测按钮', async (outcome) => {
     const pending = deferred<NodeConnectionProbe>()
     mocks.probeSavedNodeConnection.mockReturnValueOnce(pending.promise)
@@ -407,7 +477,7 @@ describe('节点连接向导', () => {
 
     const retry = wrapper.get<HTMLButtonElement>('[data-testid="refresh-connection"]').element
     const cancel = wrapper.get<HTMLButtonElement>('[data-testid="cancel-current-test"]').element
-    expect(retry.disabled).toBe(true)
+    expect(retry.getAttribute('aria-disabled')).toBe('true')
     cancel.focus()
     expect(document.activeElement).toBe(cancel)
 
@@ -417,7 +487,7 @@ describe('节点连接向导', () => {
     await flushPromises()
 
     expect(cancel.isConnected).toBe(false)
-    expect(retry.disabled).toBe(false)
+    expect(retry.getAttribute('aria-disabled')).toBeNull()
     expect(document.activeElement).toBe(retry)
     if (outcome === '取消') {
       expect(wrapper.text()).toContain('本次测试已取消')

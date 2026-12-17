@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // pattern: Imperative Shell
 import { workflowNodeLabel } from '@/utils/workflowNodeLabel'
+import { parseVariableAssignerJson, VariableAssignerJsonPrecisionError } from '@/utils/variableAssignerJson'
 import { focusNodeConfigField } from '@/utils/focusNodeConfig'
 // pattern: Mixed (needs refactoring)
 import {
@@ -31,7 +32,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
@@ -70,6 +71,7 @@ import { useWorkflowStore } from '@/stores/workflowStore'
 import type { WorkflowNodeKind } from '@/types/workflow'
 import { workflowRequiresFileInput } from '@/utils/workflowInputRequirements'
 import { workflowRunBelongsToWorkflow } from '@/utils/workflowRunState'
+import { variableAggregateInputs } from '@/utils/workflowNodeConfig'
 import { SUPPORTED_KNOWLEDGE_FILE_EXTENSIONS } from '@/utils/knowledgeFileSupport'
 
 type ConfigValue = unknown
@@ -104,6 +106,8 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const activeTab = ref<'settings' | 'lastRun'>('settings')
 const dynamicMode = ref<'basic' | 'advanced'>('basic')
 const retrievalSettingsExpanded = ref(false)
+const knowledgeDatasetRead = ref<'idle' | 'loading' | 'failed' | 'retrying' | 'ready'>('idle')
+const knowledgeDatasetLoading = computed(() => knowledgeDatasetRead.value === 'loading' || knowledgeDatasetRead.value === 'retrying')
 const privateNodeCatalog = ref<WorkflowNodeCatalogItem[] | null>(null)
 const nodeCatalog = computed(() => workflowStore.nodeCatalog ?? privateNodeCatalog.value ?? [])
 const structuredConfigDraft = ref<Record<string, string>>({})
@@ -113,6 +117,7 @@ const modelCatalogSelect = ref<HTMLSelectElement | null>(null)
 const emit = defineEmits<{
   openCopilot: []
   openLogs: []
+  openConnectionWizard: []
 }>()
 
 const iconMap: Record<WorkflowNodeKind, Component> = {
@@ -322,6 +327,8 @@ const summaryProviderOptions = computed(() => {
 })
 const translationSourceLanguages = ['auto', 'zh', 'en']
 const translationTargetLanguages = ['Chinese', 'English']
+const configuredTranslationSource = computed(() => textConfig('sourceLanguage', 'auto'))
+const configuredTranslationTarget = computed(() => textConfig('targetLanguage', 'English'))
 const exportFormats = ['MARKDOWN', 'TXT', 'JSON']
 const agentOutputVariables = [
   { name: 'plan', type: 'Object', descriptionKey: 'workflow.inspector.agentPlan' },
@@ -554,9 +561,11 @@ function handleConfigFocus(event: Event) {
 async function locateImageConfig(field: string, nodeId: string) {
   if (selectedNode.value?.id !== nodeId) return
   const config = selectedNode.value.data.config
-  // ComfyUI 的诊断使用通用 workflow 名称，但存在非 null 执行图时不能跳到保留原图。
+  const provider = textConfig('provider').trim().toUpperCase()
+  // 放大节点缺省沿用执行端的 ComfyUI；显式其他服务不改定位。
+  const usesComfy = provider === 'COMFYUI' || (!provider && selectedKind.value === 'upscale')
   if (field === 'workflow' && ['image-generation', 'upscale'].includes(selectedKind.value)
-    && String(config.provider).toUpperCase() === 'COMFYUI' && config.workflowJson != null) field = 'workflowJson'
+    && usesComfy && config.workflowJson != null) field = 'workflowJson'
   activeTab.value = 'settings'
   const schema = dynamicConfigFields.value.find((item) => item.name === field)
   if (schema) dynamicMode.value = fieldMode(schema)
@@ -613,6 +622,20 @@ function handleTextInput(key: string, event: Event) {
   updateConfig(key, (event.target as HTMLInputElement | HTMLTextAreaElement).value)
 }
 
+const variableAggregateDraft = computed(() => variableAggregateInputs(selectedNode.value?.data.config ?? {}).draft)
+
+function handleVariableAggregateInputs(event: Event) {
+  const node = selectedNode.value
+  if (node?.data.kind !== 'variable-aggregate') return
+  const config = ensureSelectedNodeConfig()
+  if (!config) return
+  // 显式编辑列表即替换旧的单变量来源，清空时也不恢复隐藏字段。两项进入同一撤销记录。
+  workflowStore.updateNodeConfigValues(node.id, {
+    variables: (event.target as HTMLInputElement).value,
+    ...(Object.hasOwn(config, 'variable') ? { variable: '' } : {}),
+  })
+}
+
 function variableAssignerValue() {
   const config = selectedNode.value?.data.config
   return isConfigRecord(config) && Object.hasOwn(config, 'value') ? config.value : undefined
@@ -658,10 +681,11 @@ function updateVariableAssigner(values: Record<string, unknown>) {
 const valueValidationError = computed(() => {
   if (variableAssignerValueType() !== 'JSON') return ''
   try {
-    JSON.parse(variableAssignerJsonText())
+    parseVariableAssignerJson(variableAssignerJsonText())
     return ''
-  } catch {
-    return t('workflow.inspector.invalidJsonValue')
+  } catch (error) {
+    return t(error instanceof VariableAssignerJsonPrecisionError
+      ? 'workflow.inspector.inexactJsonNumber' : 'workflow.inspector.invalidJsonValue')
   }
 })
 
@@ -699,7 +723,7 @@ function handleVariableAssignerStringInput(event: Event) {
 function handleVariableAssignerJsonInput(event: Event) {
   const valueJsonText = (event.target as HTMLTextAreaElement).value
   try {
-    const value: unknown = JSON.parse(valueJsonText)
+    const value: unknown = parseVariableAssignerJson(valueJsonText)
     updateVariableAssigner({
       valueMode: 'LITERAL', valueType: 'JSON', value,
       valueJsonText,
@@ -765,23 +789,29 @@ function handleStructuredConfigInput(key: string, event: Event) {
   }
 }
 
-function selectedHumanMethods() {
-  return textConfig('methods', 'webapp,telegram')
-    .split(',')
-    .map((method) => method.trim())
-    .filter(Boolean)
-}
+const humanMethods = computed(() => textConfig('methods', 'webapp,telegram')
+  .split(',')
+  .map((method) => method.trim())
+  .filter(Boolean))
+const humanMethodRequiredId = useId()
 
 function isHumanMethodSelected(method: string) {
-  return selectedHumanMethods().includes(method)
+  return humanMethods.value.includes(method)
+}
+
+function isLastHumanMethod(method: string) {
+  const methods = humanMethods.value
+  return methods.length > 0 && methods.every((item) => item === method)
 }
 
 function toggleHumanMethod(method: string) {
-  const methods = selectedHumanMethods()
+  // 至少保留一种渠道：无效点击不更新配置，也不产生未保存状态或撤销记录。
+  if (isLastHumanMethod(method)) return
+  const methods = humanMethods.value
   const nextMethods = isHumanMethodSelected(method)
     ? methods.filter((item) => item !== method)
     : [...methods, method]
-  updateConfig('methods', (nextMethods.length > 0 ? nextMethods : [method]).join(','))
+  updateConfig('methods', nextMethods.join(','))
 }
 
 function closeInspector() {
@@ -974,6 +1004,23 @@ async function handleInputFileUpload(event: Event) {
   }
 }
 
+async function readKnowledgeDatasets(event?: MouseEvent) {
+  if (knowledgeDatasetLoading.value) return
+  const retryButton = event?.currentTarget
+  knowledgeDatasetRead.value = event ? 'retrying' : 'loading'
+  try {
+    await difyStore.refreshDatasets()
+  } catch {
+    knowledgeDatasetRead.value = 'failed'
+    return
+  }
+  // 只在重试仍持有焦点时，留在同一个知识库选择区域。
+  if (retryButton instanceof HTMLButtonElement && document.activeElement === retryButton) {
+    retryButton.closest<HTMLElement>('[data-knowledge-dataset-picker]')?.focus({ preventScroll: true })
+  }
+  knowledgeDatasetRead.value = 'ready'
+}
+
 function openKnowledgePage() {
   void router.push({ name: 'knowledge' })
 }
@@ -991,7 +1038,7 @@ watch(selectedNode, (node) => {
 
 onMounted(() => {
   void modelStore.loadModels()
-  void difyStore.refreshDatasets()
+  void readKnowledgeDatasets()
   void getNodeCatalog()
     .then((items) => {
       privateNodeCatalog.value = items
@@ -1095,6 +1142,7 @@ onMounted(() => {
             @locate-config="locateImageConfig"
             @update-config="updateConfig"
             @saved="workflowStore.loadNodeTemplates()"
+            @wizard-opened="emit('openConnectionWizard')"
           />
           <ImageInputPicker
             v-if="selectedKind === 'upscale' || textConfig('mode', 'txt2img') === 'img2img' || textConfig('sourceImage', '') || textConfig('sourceImageVariable', '') || hasComfySourceBinding(selectedNode.data.config)"
@@ -1241,14 +1289,16 @@ onMounted(() => {
           <div class="grid gap-3 sm:grid-cols-2">
             <label class="block">
               <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.sourceLanguage') }}</span>
-              <select class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="sourceLanguage" :value="textConfig('sourceLanguage', 'auto')" @change="handleTextInput('sourceLanguage', $event)">
+              <select class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="sourceLanguage" :value="configuredTranslationSource" @change="handleTextInput('sourceLanguage', $event)">
                 <option v-for="language in translationSourceLanguages" :key="language" :value="language">{{ language }}</option>
+                <option v-if="configuredTranslationSource && !translationSourceLanguages.includes(configuredTranslationSource)" :value="configuredTranslationSource">{{ configuredTranslationSource }}</option>
               </select>
             </label>
             <label class="block">
               <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.targetLanguage') }}</span>
-              <select class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="targetLanguage" :value="textConfig('targetLanguage', 'English')" @change="handleTextInput('targetLanguage', $event)">
+              <select class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="targetLanguage" :value="configuredTranslationTarget" @change="handleTextInput('targetLanguage', $event)">
                 <option v-for="language in translationTargetLanguages" :key="language" :value="language">{{ language }}</option>
+                <option v-if="configuredTranslationTarget && !translationTargetLanguages.includes(configuredTranslationTarget)" :value="configuredTranslationTarget">{{ configuredTranslationTarget }}</option>
               </select>
             </label>
           </div>
@@ -1364,7 +1414,7 @@ onMounted(() => {
             <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.queryVariable') }}</span>
             <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.setVariable')" data-config-field="queryVariable" :value="textConfig('queryVariable', 'question')" @input="handleTextInput('queryVariable', $event)" />
           </label>
-          <div>
+          <div data-knowledge-dataset-picker tabindex="-1" class="rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
             <div class="mb-2 flex items-center justify-between">
               <span class="text-sm font-semibold text-text-primary">{{ t('workflow.inspector.knowledgeBase') }} <span class="text-status-error">*</span></span>
               <div class="flex items-center gap-3">
@@ -1386,7 +1436,9 @@ onMounted(() => {
             </div>
             <select
               v-if="knowledgeDatasets.length > 0"
+              data-knowledge-datasets
               class="w-full rounded-lg border border-app-border bg-white px-3 py-3 text-sm font-medium text-text-primary outline-none focus:border-primary"
+              :aria-label="t('workflow.inspector.knowledgeBase')"
               :value="textConfig('datasetId', '')"
               @change="handleTextInput('datasetId', $event)"
             >
@@ -1395,12 +1447,22 @@ onMounted(() => {
                 {{ knowledgeDatasetLabel(dataset) }}
               </option>
             </select>
-            <button v-else type="button" class="w-full rounded-lg border border-dashed border-app-border bg-app-bg2 px-3 py-5 text-sm font-medium text-text-muted hover:border-primary/50 hover:text-primary" @click="openKnowledgePage">
+            <button v-else-if="knowledgeDatasetRead === 'ready'" type="button" class="w-full rounded-lg border border-dashed border-app-border bg-app-bg2 px-3 py-5 text-sm font-medium text-text-muted hover:border-primary/50 hover:text-primary" @click="openKnowledgePage">
               {{ t('workflow.inspector.clickAddKnowledge') }}
             </button>
             <p v-if="selectedKnowledgeDataset" class="mt-2 text-xs leading-5 text-text-secondary">
               {{ selectedKnowledgeDataset.description || selectedKnowledgeDataset.retrievalMode }}
             </p>
+            <p v-if="knowledgeDatasetLoading" data-knowledge-dataset-status class="mt-2 text-xs text-text-muted" role="status">{{ t('common.loading') }}</p>
+            <p v-else-if="knowledgeDatasetRead === 'failed'" data-knowledge-dataset-status class="mt-2 text-xs text-status-error" role="alert">{{ t('workflow.inspector.knowledgeDatasetsLoadFailed') }}</p>
+            <button
+              v-if="knowledgeDatasetRead === 'failed' || knowledgeDatasetRead === 'retrying'"
+              type="button"
+              data-action="retry-knowledge-datasets"
+              :aria-disabled="knowledgeDatasetLoading || undefined"
+              class="mt-2 rounded-lg border border-app-border px-3 py-2 text-xs text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 aria-disabled:opacity-50"
+              @click="readKnowledgeDatasets"
+            >{{ t('common.retry') }}</button>
           </div>
           <div v-if="retrievalSettingsExpanded" class="space-y-4 rounded-lg border border-app-border bg-app-bg2 p-4">
             <label class="block">
@@ -1596,8 +1658,11 @@ onMounted(() => {
             <div class="rounded-xl border border-app-border bg-white shadow-sm">
               <button
                 type="button"
-                class="flex w-full items-center gap-3 border-b border-app-border p-4 text-left transition hover:bg-primary-soft/30"
+                class="flex w-full items-center gap-3 border-b border-app-border p-4 text-left transition hover:bg-primary-soft/30 aria-disabled:cursor-not-allowed"
                 :class="isHumanMethodSelected('webapp') ? 'bg-primary-soft/30' : ''"
+                :aria-pressed="isHumanMethodSelected('webapp')"
+                :aria-disabled="isLastHumanMethod('webapp') || undefined"
+                :aria-describedby="isLastHumanMethod('webapp') ? humanMethodRequiredId : undefined"
                 @click="toggleHumanMethod('webapp')"
               >
                 <span class="grid h-9 w-9 place-items-center rounded-lg bg-primary text-white"><MessageSquare class="h-4 w-4" /></span>
@@ -1605,12 +1670,15 @@ onMounted(() => {
                   <span class="block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.webappMethod') }}</span>
                   <span class="text-xs leading-5 text-text-secondary">{{ t('workflow.inspector.webappHint') }}</span>
                 </span>
-                <span v-if="isHumanMethodSelected('webapp')" class="rounded-md bg-primary px-2 py-1 text-xs font-semibold text-white">{{ t('status.active') }}</span>
+                <span v-if="isHumanMethodSelected('webapp')" aria-hidden="true" class="rounded-md bg-primary px-2 py-1 text-xs font-semibold text-white">{{ t('status.active') }}</span>
               </button>
               <button
                 type="button"
-                class="flex w-full items-center gap-3 border-b border-app-border p-4 text-left transition hover:bg-primary-soft/30"
+                class="flex w-full items-center gap-3 border-b border-app-border p-4 text-left transition hover:bg-primary-soft/30 aria-disabled:cursor-not-allowed"
                 :class="isHumanMethodSelected('telegram') ? 'bg-primary-soft/30' : ''"
+                :aria-pressed="isHumanMethodSelected('telegram')"
+                :aria-disabled="isLastHumanMethod('telegram') || undefined"
+                :aria-describedby="isLastHumanMethod('telegram') ? humanMethodRequiredId : undefined"
                 @click="toggleHumanMethod('telegram')"
               >
                 <span class="grid h-9 w-9 place-items-center rounded-lg bg-primary text-white"><Send class="h-4 w-4" /></span>
@@ -1618,9 +1686,10 @@ onMounted(() => {
                   <span class="block text-sm font-semibold text-text-primary">Telegram</span>
                   <span class="text-xs leading-5 text-text-secondary">{{ t('workflow.inspector.telegramHint') }}</span>
                 </span>
-                <span v-if="isHumanMethodSelected('telegram')" class="rounded-md bg-primary px-2 py-1 text-xs font-semibold text-white">{{ t('status.active') }}</span>
+                <span v-if="isHumanMethodSelected('telegram')" aria-hidden="true" class="rounded-md bg-primary px-2 py-1 text-xs font-semibold text-white">{{ t('status.active') }}</span>
               </button>
             </div>
+            <p v-if="isLastHumanMethod('webapp') || isLastHumanMethod('telegram')" :id="humanMethodRequiredId" class="mt-2 text-xs text-text-muted">{{ t('workflow.inspector.humanMethodRequired') }}</p>
           </div>
           <div>
             <p class="mb-2 text-sm font-semibold text-text-primary">{{ t('workflow.inspector.outputVariables') }}</p>
@@ -1810,7 +1879,7 @@ onMounted(() => {
         <section v-else-if="selectedKind === 'variable-aggregate'" class="space-y-5 p-5">
           <label class="block">
             <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.inputVariables') }}</span>
-            <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.inputVariablesPlaceholder')" data-config-field="variables" :value="textConfig('variables', 'left,right')" @input="handleTextInput('variables', $event)" />
+            <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.inputVariablesPlaceholder')" data-config-field="variables" :value="variableAggregateDraft" @input="handleVariableAggregateInputs" />
             <p class="mt-2 text-xs leading-5 text-text-muted">{{ t('workflow.inspector.inputVariablesHint') }}</p>
           </label>
           <label class="block">
@@ -1830,9 +1899,14 @@ onMounted(() => {
             </select>
           </label>
           <label class="block">
-            <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.inputVariable') }} <span class="text-status-error">*</span></span>
-            <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.setVariable')" data-config-field="inputVariable" :value="textConfig('inputVariable', 'text')" @input="handleTextInput('inputVariable', $event)" />
+            <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.parameterExtractorFixedInput') }}</span>
+            <textarea class="min-h-20 w-full resize-y rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="input" aria-describedby="parameter-extractor-input-hint" :value="textConfig('input', '')" @input="handleTextInput('input', $event)" />
           </label>
+          <label class="block">
+            <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.inputVariable') }}</span>
+            <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.setVariable')" data-config-field="inputVariable" aria-describedby="parameter-extractor-input-hint" :value="textConfig('inputVariable', 'text')" @input="handleTextInput('inputVariable', $event)" />
+          </label>
+          <p id="parameter-extractor-input-hint" class="text-xs leading-5 text-text-muted">{{ t('workflow.inspector.parameterExtractorInputHint') }}</p>
           <label class="block">
             <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.instruction') }}</span>
             <textarea class="min-h-32 w-full resize-none rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.instructionPlaceholder')" data-config-field="instruction" :value="textConfig('instruction', '')" @input="handleTextInput('instruction', $event)" />

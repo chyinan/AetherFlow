@@ -332,6 +332,14 @@ async function deleteWorkflow(project: ProjectSummary, workflow: WorkflowSummary
   let failed = false
   try {
     await projectStore.deleteProjectWorkflow(project.id, workflow.id)
+    const opening = savedWorkflowOpening.value
+    if (opening?.projectId === project.id && opening.workflowId === workflow.id) {
+      savedWorkflowOpening.value = null
+      if (opening.phase === 'opening' && pendingWorkflowNavigation(router)?.fullPath === opening.path) {
+        // 已确认删除，只取消仍在等待的同目标导航，不影响用户较新的其他跳转。
+        await router.replace(router.currentRoute.value.fullPath)
+      }
+    }
   } catch {
     // store 保留目标行及可重试提示；离页后的失败也不泄漏到组件事件边界。
     failed = true

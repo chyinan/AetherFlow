@@ -154,3 +154,71 @@ it('显式配置旧变量名时运行表单继续使用该名称', async () => {
   expect(persisted.at(-1)!.nodes.find((item) => item.nodeId === 'llm')!.config!.promptVariable).toBe('prompt')
   expect(api.startRun.mock.calls[0]![1]).toEqual({ fileId: '42', prompt: '请用三句话总结视频' })
 })
+
+async function twoPromptInputs() {
+  const { store } = await setup()
+  const start = node('start')
+  const topic = node('topic-node', 'llm')
+  topic.data.config = { provider: 'ollama', model: 'fixture', promptVariable: 'topic', prompt: '' }
+  const audience = node('audience-node', 'llm')
+  audience.data.config = { provider: 'ollama', model: 'fixture', promptVariable: 'audience', prompt: '' }
+  const end = node('end', 'output')
+  store.nodes = [start, topic, audience, end]
+  store.edges = [
+    { id: 'start-topic', source: start.id, target: topic.id },
+    { id: 'topic-audience', source: topic.id, target: audience.id },
+    { id: 'audience-end', source: audience.id, target: end.id },
+  ]
+  store.markDirty()
+  await flushPromises()
+  const input = (variable: string) => wrapper!.get<HTMLTextAreaElement>(`[data-run-input="${variable}"]`)
+  const warning = () => wrapper!.find('[data-run-input-error]')
+  async function expectMissing(variable: string) {
+    const warningText = warning().exists() ? warning().text() : undefined
+    expect.soft(warningText).toBe(i18n.global.t('workflow.runPromptInputRequired', { variable }))
+    expect.soft(input(variable).attributes('aria-invalid')).toBe('true')
+    expect.soft(Boolean(warning().exists() && input(variable).attributes('aria-describedby')
+      && input(variable).attributes('aria-describedby') === warning().attributes('id'))).toBe(true)
+    expect(api.saveWorkflow).not.toHaveBeenCalled()
+    expect(api.startRun).not.toHaveBeenCalled()
+  }
+  return { input, warning, expectMissing }
+}
+
+it('改动已填写的提示词不会清掉另一个仍缺失的字段提示', async () => {
+  const { input, warning, expectMissing } = await twoPromptInputs()
+  await input('audience').setValue('项目成员')
+  await clickRun()
+  await expectMissing('topic')
+
+  await input('audience').setValue('审阅同事')
+  await expectMissing('topic')
+  await input('topic').setValue('  ')
+  await expectMissing('topic')
+  await input('topic').setValue('本周进展')
+  expect(warning().exists()).toBe(false)
+  expect(input('topic').attributes('aria-invalid')).toBeUndefined()
+
+  api.startRun.mockResolvedValue(result)
+  await clickRun()
+  expect(api.startRun).toHaveBeenCalledTimes(1)
+  expect(api.startRun.mock.calls[0]![1]).toEqual({ topic: '本周进展', audience: '审阅同事' })
+})
+
+it('校正首个缺项后提示下一个缺项，全部填好后回到未验证状态', async () => {
+  const { input, warning, expectMissing } = await twoPromptInputs()
+  expect(warning().exists()).toBe(false)
+  await clickRun()
+  await expectMissing('topic')
+  await input('topic').setValue('本周进展')
+  await expectMissing('audience')
+  expect(input('topic').attributes('aria-invalid')).toBeUndefined()
+  await input('audience').setValue('项目成员')
+  expect(warning().exists()).toBe(false)
+  await input('topic').setValue('')
+  expect(warning().exists()).toBe(false)
+  await clickRun()
+  await expectMissing('topic')
+  await input('topic').setValue('已补齐')
+  expect(warning().exists()).toBe(false)
+})

@@ -25,6 +25,8 @@ const runDto = (id: number) => ({
 const occurredAt = '2026-11-19T20:00:00Z'
 const warning = '[data-testid="run-console-saved-logs-unavailable"]'
 const historyLink = '[data-testid="run-console-log-history"]'
+const previewNote = '[data-testid="run-console-log-preview-limit"]'
+const detailsLink = '[data-testid="run-console-view-run-details"]'
 let wrapper: ReturnType<typeof mount> | undefined
 let requests: string[]
 let unavailable: Set<string>
@@ -196,5 +198,59 @@ it('另一运行、非日志故障及成功重读不沿用本次历史日志警�
   expect(store.error).toContain('HTTP 503')
   expect(panel.text()).toContain('重读确认的已保存记录')
   expect(panel.find(warning).exists()).toBe(false)
+  expect(panel.find(historyLink).exists()).toBe(false)
+})
+
+function populatedLogs(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: String(index + 1),
+    message: index === 0 ? '字幕模型不可用，已经回退到备用配置' : `正在处理第 ${index} 段`,
+    level: index === 0 ? 'warn' : 'info',
+    occurredAt: new Date(Date.parse(occurredAt) + index * 1000).toISOString(),
+  }))
+}
+
+it.each([
+  ['zh-CN', '显示最近 24 条日志（已加载 30 条）。', '查看运行详情'],
+  ['en-US', 'Showing the latest 24 of 30 loaded logs.', 'View run details'],
+  ['ja-JP', '読み込み済み 30 件のうち、最新の 24 件を表示しています。', '実行詳細を表示'],
+] as const)('%s 超出正常预览时说明已加载数，并只在点击时打开当前运行', async (locale, status, label) => {
+  i18n.global.locale.value = locale
+  const { panel, store, router } = await render()
+  savedLogs[logs101] = populatedLogs(30)
+  await store.selectRunForWorkflow('workflow-7', 7)
+  expect(store.logs).toHaveLength(30)
+  expect(panel.text()).toContain('正在处理第 29 段')
+  expect(panel.text()).toContain('正在处理第 6 段')
+  expect(panel.text()).not.toContain('正在处理第 5 段')
+  const beforeClick = requests.slice()
+  expect(panel.get(previewNote).text()).toBe(status)
+  expect(panel.get(detailsLink).text()).toBe(label)
+  expect(panel.get(detailsLink).attributes('href')).toBe('/runs/run-101')
+  expect(router.currentRoute.value.path).toBe('/workflows/workflow-7')
+  await panel.get(detailsLink).trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/runs/run-101')
+  expect(requests).toEqual(beforeClick)
+})
+
+it('恰好 24 条不提示截断，归档读取失败仍只有原来的重试入口', async () => {
+  const { panel, store } = await render()
+  savedLogs[logs101] = populatedLogs(24)
+  await store.selectRunForWorkflow('workflow-7', 7)
+  expect(panel.find(previewNote).exists()).toBe(false)
+  expect(panel.find(detailsLink).exists()).toBe(false)
+
+  savedLogs[logs101] = populatedLogs(30)
+  await store.selectRun('run-101', { skipList: true, prefetchedRun: store.currentRun!, refreshLogs: true })
+  unavailable.add(logs101)
+  await store.selectRun('run-101', { skipList: true, prefetchedRun: store.currentRun!, refreshLogs: true })
+  expect(store.logs).toHaveLength(30)
+  expect(panel.get(historyLink).attributes('href')).toBe('/runs/run-101')
+  expect(panel.find(detailsLink).exists()).toBe(false)
+
+  await store.selectRun('run-102', { skipList: true })
+  expect(panel.find(previewNote).exists()).toBe(false)
+  expect(panel.find(detailsLink).exists()).toBe(false)
   expect(panel.find(historyLink).exists()).toBe(false)
 })

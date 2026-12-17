@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toApiError } from '@/api/client/apiError'
 import { previewFailedNodeRerun, rerunFailedNode, type FailedNodeRerunPreview } from '@/api/modules/workflow'
@@ -7,6 +7,7 @@ import { previewFailedNodeRerun, rerunFailedNode, type FailedNodeRerunPreview } 
 const props = defineProps<{ instanceId: number; nodeId: string; nodeLabel: string }>()
 const emit = defineEmits<{ close: []; completed: [instanceId: number] }>()
 const { t } = useI18n()
+const submissionHintId = useId()
 const preview = ref<FailedNodeRerunPreview | null>(null)
 const loading = ref(false)
 const submitting = ref(false)
@@ -119,8 +120,11 @@ onBeforeUnmount(() => {
           <ul v-if="preview.blockers.length" role="alert" class="mt-4 text-sm text-status-error"><li v-for="blocker in preview.blockers" :key="blocker">{{ blocker }}</li></ul>
         </template>
         <p v-if="error" role="alert" class="mt-4 text-sm text-status-error">{{ error }}</p>
+        <div role="status">
+          <p v-if="submitting" :id="submissionHintId" class="mt-4 text-sm text-text-secondary">{{ t('runs.rerunCloseDoesNotCancel') }}</p>
+        </div>
         <div class="mt-5 flex flex-wrap justify-end gap-2">
-          <button type="button" data-action="close" class="rounded-md border px-3 py-2 text-sm" @click="close">{{ t('common.cancel') }}</button>
+          <button type="button" data-action="close" class="rounded-md border px-3 py-2 text-sm" :aria-describedby="submitting ? submissionHintId : undefined" @click="close">{{ t(submitting ? 'common.close' : 'common.cancel') }}</button>
           <button v-if="error && !submitting" ref="reloadButton" type="button" data-action="reload" class="rounded-md border px-3 py-2 text-sm" @click="retryPreview">{{ t('runs.rerunRefresh') }}</button>
           <button type="button" data-action="rerun" class="rounded-md bg-primary px-3 py-2 text-sm text-white disabled:opacity-50" :disabled="!canSubmit" @click="submit">{{ submitting ? t('runs.rerunSubmitting') : t('runs.rerunConfirm') }}</button>
         </div>

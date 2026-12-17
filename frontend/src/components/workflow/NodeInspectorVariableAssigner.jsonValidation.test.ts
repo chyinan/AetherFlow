@@ -108,4 +108,42 @@ describe('VARIABLE_ASSIGNER JSON 值校验', () => {
     await textarea.setValue('{broken')
     expect(() => saved()).toThrow()
   })
+  it.each([
+    ['zh-CN', '双引号'], ['en-US', 'double quotes'], ['ja-JP', '二重引用符'],
+  ] as const)('%s: keeps an inexact numeric draft visible and accepts a quoted correction', async (locale, hint) => {
+    const previousLocale = i18n.global.locale.value
+    i18n.global.locale.value = locale
+    try {
+      const { wrapper, workflow, configOf } = await render({
+        valueMode: 'LITERAL', valueType: 'JSON', value: { orderId: 0 },
+      })
+      const textarea = wrapper.get<HTMLTextAreaElement>('textarea[data-config-field="value"]')
+      const draft = '{"orderId":1234567890123456789}'
+      await textarea.setValue(draft)
+      expect(textarea.element.value).toBe(draft)
+      expect(configOf().value).toEqual({ orderId: 0 })
+      expect(wrapper.get('[role="alert"]').text()).toContain(hint)
+      const saved = () => mapWorkflowToDefinitionDTO({
+        id: workflow.workflowId, name: workflow.workflowName, nodes: workflow.nodes, edges: workflow.edges,
+      }).nodes[0]!.config!
+      expect(saved).toThrow(/precision/)
+
+      await textarea.setValue('{"orderId":"1234567890123456789"}')
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(saved().value).toEqual({ orderId: '1234567890123456789' })
+    } finally {
+      i18n.global.locale.value = previousLocale
+    }
+  })
+
+  it('does not reject a preexisting exactly round-trippable large numeric value', async () => {
+    const { wrapper, workflow } = await render({
+      valueMode: 'LITERAL', valueType: 'JSON', value: 9007199254740992,
+    })
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(mapWorkflowToDefinitionDTO({
+      id: workflow.workflowId, name: workflow.workflowName, nodes: workflow.nodes, edges: workflow.edges,
+    }).nodes[0]!.config!.value).toBe(9007199254740992)
+  })
+
 })

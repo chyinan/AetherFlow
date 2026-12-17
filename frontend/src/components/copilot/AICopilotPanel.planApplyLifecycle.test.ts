@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { computed, defineComponent, h } from 'vue';
+import { computed, defineComponent, h, nextTick, ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach } from 'vitest';
 import { useWorkflowStore } from '@/stores/workflowStore';
@@ -79,12 +79,13 @@ async function setup(withCanvasEditing = false, attachTo?: HTMLElement) {
     let id = 0;
     planWorkflow.mockImplementation(async () => planMessage(context.value, readyMediaPlan(), `plan-${++id}`));
     const apply = vi.fn(request => store.applyCopilotWorkflowDraft(request));
-    wrapper = mount(defineComponent({ setup: () => () => h(AICopilotPanel, {
-        context: context.value, applyWorkflowDraft: apply,
+    const panelOpen = ref(true);
+    wrapper = mount(defineComponent({ setup: () => () => panelOpen.value ? h(AICopilotPanel, {
+        context: context.value, applyWorkflowDraft: apply, onClose: () => { panelOpen.value = false; },
         ...(withCanvasEditing ? { applyCanvasEdit: vi.fn(() => false) } : {}),
-    }) }), { attachTo, global: { plugins: [pinia, i18n] } });
+    }) : null }), { attachTo, global: { plugins: [pinia, i18n] } });
     await flushPromises();
-    return { store, apply, context };
+    return { store, apply, context, panelOpen };
 }
 function button(key: string) { const b = wrapper!.findAll('button').find(b => b.text() === i18n.global.t(key)); expect(b, key).toBeDefined(); return b!; }
 async function preview() { await button('copilot.quickDraftWorkflow').trigger('click'); await flushPromises(); }
@@ -806,4 +807,82 @@ it('等待重试时画布已改变，原位重试按钮移除也不丢焦点', a
     expect(document.activeElement).toBe(results);
     expect(results?.textContent).toContain(i18n.global.t('copilot.planner.stale'));
     expect(apply).not.toHaveBeenCalled();
+});
+
+it.each(['cancel', 'close', 'leave'] as const)('按 %s 后重新打开时，只恢复未明确取消的方案', async action => {
+    const { store, context, apply, panelOpen } = await setup(true);
+    const previous = planMessage(context.value, readyMediaPlan(), 'saved-plan');
+    const firstCheck = deferred<typeof ready>();
+    planWorkflow.mockResolvedValueOnce(previous);
+    validateCopilotDraft.mockReturnValueOnce(firstCheck.promise);
+    await button('copilot.editor.chatMode').trigger('click');
+    await preview();
+    expect(validateCopilotDraft).toHaveBeenCalledTimes(1);
+    const signal = validateCopilotDraft.mock.calls[0]?.[2] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+
+    if (action === 'cancel') {
+        await button('copilot.planner.cancel').trigger('click');
+        expect(wrapper!.text()).toContain(i18n.global.t('copilot.planner.cancelled'));
+        expect(signal.aborted).toBe(true);
+    } else if (action === 'leave') {
+        await button('copilot.planner.leaveMode').trigger('click');
+        expect(signal.aborted).toBe(true);
+    }
+    const close = async () => {
+        await wrapper!.findAll('button').find(x => x.attributes('title') === i18n.global.t('copilot.close'))!.trigger('click');
+        expect(wrapper!.findComponent(AICopilotPanel).exists()).toBe(false);
+    };
+    const reopen = async () => {
+        panelOpen.value = true;
+        await nextTick();
+        await flushPromises();
+    };
+
+    await close();
+    listConversations.mockResolvedValue([{ id: 'conv-1', workflowId: 'workflow-a' }]);
+    // 历史接口中的消息不含 conversationId；通过当前实际选择的会话恢复。
+    const { conversationId: _conversationId, ...savedPlan } = previous;
+    listMessages.mockResolvedValue([savedPlan]);
+    await reopen();
+    expect(listMessages).toHaveBeenCalledExactlyOnceWith('conv-1');
+    expect(wrapper!.text()).toContain(previous.content);
+    if (action !== 'cancel') {
+        expect(wrapper!.find('[data-plan-apply-message="saved-plan"]').exists()).toBe(true);
+        expect(validateCopilotDraft).toHaveBeenCalledTimes(2);
+        expect(wrapper!.text()).not.toContain(i18n.global.t('copilot.planner.cancelled'));
+    } else {
+        expect.soft(wrapper!.text()).toContain(i18n.global.t('copilot.planner.cancelled'));
+        expect.soft(wrapper!.find('[data-plan-apply-message="saved-plan"]').exists()).toBe(false);
+        expect.soft(validateCopilotDraft).toHaveBeenCalledTimes(1);
+        expect.soft(store.nodes).toHaveLength(0);
+        expect.soft(store.historyPast).toHaveLength(0);
+        expect.soft(apply).not.toHaveBeenCalled();
+
+        const revised = readyMediaPlan();
+        revised.requirements.instruction = '按决定和责任人分组';
+        const revisedResponse = planMessage(context.value, revised, 'next-plan');
+        planWorkflow.mockResolvedValueOnce(revisedResponse);
+        await wrapper!.get('form textarea').setValue('改成按决定和责任人分组');
+        await wrapper!.get('form').trigger('submit');
+        await flushPromises();
+        expect(planWorkflow).toHaveBeenLastCalledWith('改成按决定和责任人分组', expect.objectContaining({ conversationId: 'conv-1' }));
+        expect(planWorkflow.mock.calls.at(-1)?.[1].context.pendingDraft).toBeUndefined();
+        expect(wrapper!.find('[data-plan-apply-message="next-plan"]').exists()).toBe(true);
+        const { conversationId: _nextConversationId, ...nextPlan } = revisedResponse;
+        listMessages.mockResolvedValue([savedPlan, nextPlan]);
+        await close();
+        await reopen();
+        expect(wrapper!.find('[data-plan-apply-message="next-plan"]').exists()).toBe(true);
+        expect(wrapper!.find('[data-plan-apply-message="saved-plan"]').exists()).toBe(false);
+        expect.soft(validateCopilotDraft).toHaveBeenCalledTimes(3);
+        expect(wrapper!.text()).toContain('按决定和责任人分组');
+    }
+    // 旧预览请求即使无视中止并迟到成功，也不能应用草稿或修改画布。
+    firstCheck.resolve(ready);
+    await flushPromises();
+    expect(planWorkflow).toHaveBeenCalledTimes(action === 'cancel' ? 2 : 1);
+    expect(apply).not.toHaveBeenCalled();
+    expect(store.nodes).toHaveLength(0);
+    expect(store.historyPast).toHaveLength(0);
 });

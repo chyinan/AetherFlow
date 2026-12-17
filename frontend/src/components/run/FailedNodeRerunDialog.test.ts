@@ -87,11 +87,50 @@ function deferredSubmission() {
 }
 
 describe('确认局部重跑期间的键盘交互', () => {
+  const originalLocale = i18n.global.locale.value
   beforeEach(() => {
     previewFailedNodeRerun.mockReset().mockResolvedValue(preview)
     rerunFailedNode.mockReset().mockResolvedValue({ id: 2 })
   })
-  afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); document.body.innerHTML = '' })
+  afterEach(() => {
+    wrappers.splice(0).forEach(wrapper => wrapper.unmount())
+    document.body.innerHTML = ''
+    i18n.global.locale.value = originalLocale
+  })
+
+  it.each([
+    ['zh-CN', '取消', '关闭', '关闭此窗口不会撤销已发送的重跑请求。'],
+    ['en-US', 'Cancel', 'Close', 'Closing this dialog does not cancel the rerun request already sent.'],
+    ['ja-JP', 'キャンセル', '閉じる', 'このダイアログを閉じても、送信済みの再実行リクエストは取り消されません。'],
+  ] as const)('%s：提交后区分关闭窗口和取消重跑', async (locale, cancel, close, hint) => {
+    i18n.global.locale.value = locale
+    const pending = deferredSubmission()
+    dialog()
+    await flushPromises()
+
+    const dismiss = action('close')
+    expect(dismiss.textContent?.trim()).toBe(cancel)
+    expect(dismiss.hasAttribute('aria-describedby')).toBe(false)
+    expect(panel()?.textContent).not.toContain(hint)
+    expect(rerunFailedNode).not.toHaveBeenCalled()
+
+    action('rerun').click()
+    await flushPromises()
+    expect(rerunFailedNode).toHaveBeenCalledExactlyOnceWith(1, 'failed', 'revision')
+    expect.soft(dismiss.textContent?.trim()).toBe(close)
+    const hintId = dismiss.getAttribute('aria-describedby')
+    expect.soft(hintId && document.getElementById(hintId)?.textContent?.trim()).toBe(hint)
+    expect.soft(panel()?.querySelector('[role="status"]')?.textContent?.trim()).toBe(hint)
+    expect(dismiss.disabled).toBe(false)
+
+    pending.reject(new Error('暂不可用'))
+    await flushPromises()
+    expect(dismiss.textContent?.trim()).toBe(cancel)
+    expect(dismiss.hasAttribute('aria-describedby')).toBe(false)
+    expect(panel()?.textContent).not.toContain(hint)
+    expect(action('rerun').disabled).toBe(false)
+    expect(rerunFailedNode).toHaveBeenCalledTimes(1)
+  })
 
   it('确认按钮等待时将焦点保留在对话框，反向 Tab 可到取消，Escape 关闭后迟到成功不跳转', async () => {
     const pending = deferredSubmission()

@@ -35,6 +35,18 @@ export function classifierRoutes(config: Readonly<Config>): string[] {
   return classifierRouteSlots(config).filter(Boolean)
 }
 
+/** 聚合字段与保存映射使用同一优先级，编辑中的逗号和空白保留原样。 */
+export function variableAggregateInputs(config: Readonly<Config>) {
+  const raw = config.variables
+  const slots = Array.isArray(raw) ? raw.map((item) => String(item)) : typeof raw === 'string' ? raw.split(',') : []
+  const names = slots.map((slot) => slot.trim()).filter(Boolean)
+  const legacy = names.length ? '' : text(config.variable)
+  return {
+    names: legacy ? [legacy] : names,
+    draft: legacy || (typeof raw === 'string' ? raw : names.join(',')),
+  }
+}
+
 /**
  * 在修改边界同步规范配置和编辑器别名，而不是在保存时猜测哪个值更新。
  * 同一补丁显式提供 output/routes 时以规范字段为准；仅改别名时回写规范字段。
