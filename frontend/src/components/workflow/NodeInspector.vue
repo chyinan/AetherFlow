@@ -1821,9 +1821,14 @@ onMounted(() => {
             </select>
           </label>
           <label class="block">
-            <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.inputVariable') }} <span class="text-status-error">*</span></span>
-            <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.setVariable')" data-config-field="inputVariable" :value="textConfig('inputVariable', 'text')" @input="handleTextInput('inputVariable', $event)" />
+            <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.parameterExtractorFixedInput') }}</span>
+            <textarea class="min-h-20 w-full resize-y rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" data-config-field="input" aria-describedby="parameter-extractor-input-hint" :value="textConfig('input', '')" @input="handleTextInput('input', $event)" />
           </label>
+          <label class="block">
+            <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.inputVariable') }}</span>
+            <input class="w-full rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.setVariable')" data-config-field="inputVariable" aria-describedby="parameter-extractor-input-hint" :value="textConfig('inputVariable', 'text')" @input="handleTextInput('inputVariable', $event)" />
+          </label>
+          <p id="parameter-extractor-input-hint" class="text-xs leading-5 text-text-muted">{{ t('workflow.inspector.parameterExtractorInputHint') }}</p>
           <label class="block">
             <span class="mb-2 block text-sm font-semibold text-text-primary">{{ t('workflow.inspector.instruction') }}</span>
             <textarea class="min-h-32 w-full resize-none rounded-lg border border-transparent bg-app-muted px-3 py-3 text-sm outline-none focus:border-primary" :placeholder="t('workflow.inspector.instructionPlaceholder')" data-config-field="instruction" :value="textConfig('instruction', '')" @input="handleTextInput('instruction', $event)" />

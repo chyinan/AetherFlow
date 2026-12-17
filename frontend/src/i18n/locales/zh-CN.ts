@@ -563,6 +563,8 @@ export const zhCN = {
       generatedFiles: 'agent 生成的文件',
       generatedJson: 'agent 生成的 json',
       inputVariable: '输入变量',
+      parameterExtractorFixedInput: '固定输入文本',
+      parameterExtractorInputHint: '固定文本优先于输入变量。清空后改用输入变量。',
       sourceLanguage: '源语言',
       targetLanguage: '目标语言',
       questionUnderstandHint: '运行时会把输入变量交给模型，提取意图、实体和语言，并输出结构化结果。',
