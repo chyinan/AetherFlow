@@ -585,9 +585,13 @@ def _prepare_transcription_source(file_url: str) -> tuple[Path, Path]:
 
 
 def _transcribe_blocking(request: TranscriptionRequest, audio_source: Path) -> TranscriptionResponse:
+    # Imported workflows and loop steps can retain the original language spelling.
+    language = (request.language or "").strip()
+    if language.isascii() and language.isalpha():
+        language = language.lower()
     segments, info = _whisper_model.transcribe(
         str(audio_source),
-        language=None if request.language in (None, "", "auto") else request.language,
+        language=None if language in ("", "auto") else language,
         initial_prompt=request.prompt,
     )
     # faster-whisper 返回惰性迭代器，先物化一次，字幕与结构化输出共享同一批片段。
