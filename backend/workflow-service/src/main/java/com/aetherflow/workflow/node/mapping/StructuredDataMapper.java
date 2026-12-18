@@ -21,7 +21,10 @@ public final class StructuredDataMapper {
     public static final int MAX_TEXT = 100000;
     private static final Pattern PATH = Pattern.compile("(?:[A-Za-z_][A-Za-z0-9_-]*|\\[[0-9]+])(?:\\.[A-Za-z_][A-Za-z0-9_-]*|\\[[0-9]+])*");
     private static final Pattern TOKEN = Pattern.compile("([A-Za-z_][A-Za-z0-9_-]*)|\\[([0-9]+)]");
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{\\s*([^{}]+?)\\s*}}");
+    // Keep delimiter padding aligned with JavaScript's \s in the mapping preview, without altering template text.
+    private static final String PLACEHOLDER_PADDING = "[\\s\\p{Zs}\\u2028\\u2029\\uFEFF]";
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{" + PLACEHOLDER_PADDING + "*([^{}]+?)"
+            + PLACEHOLDER_PADDING + "*}}");
     private static final Set<String> FORBIDDEN = Set.of("__proto__", "prototype", "constructor");
 
     private StructuredDataMapper() { }

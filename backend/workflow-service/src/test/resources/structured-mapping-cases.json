@@ -74,6 +74,31 @@
     }
   },
   {
+    "name": "模板占位符接受全角与不换行空格并保留正文",
+    "config": {
+      "operation": "object",
+      "sourcePath": "packet",
+      "fields": [
+        {
+          "target": "meta.caption",
+          "type": "template",
+          "value": "\u3000起点：{{\u3000text\u3000}}\n后段：{{\u00A0subtitle\u00A0}}  \n"
+        }
+      ]
+    },
+    "input": {
+      "packet": {
+        "text": "龘🙂",
+        "subtitle": "海边"
+      }
+    },
+    "expected": {
+      "meta": {
+        "caption": "\u3000起点：龘🙂\n后段：海边  \n"
+      }
+    }
+  },
+  {
     "name": "Whisper segments 过滤空片段生成 prompt 列表",
     "config": {
       "operation": "map",

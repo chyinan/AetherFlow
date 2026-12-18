@@ -69,6 +69,16 @@ class StructuredDataMapperTest {
     }
 
     @Test
+    void doesNotTreatNonJavaScriptWhitespaceAsTemplatePadding() {
+        for (String notPadding : List.of("\u0085", "\u200B")) {
+            Map<String, Object> config = Map.of("operation", "object", "sourcePath", "data", "fields", List.of(
+                    Map.of("target", "caption", "type", "template", "value", "{{" + notPadding + "text" + notPadding + "}}")));
+            assertThatThrownBy(() -> StructuredDataMapper.transform(Map.of("data", Map.of("text", "内容")), config))
+                    .hasMessageContaining("无效字段路径");
+        }
+    }
+
+    @Test
     void enforcesArrayAndFieldLimits() {
         assertThatThrownBy(() -> StructuredDataMapper.transform(Map.of("items", Collections.nCopies(1001, "a")), map()))
                 .hasMessageContaining("1000");
