@@ -241,11 +241,12 @@ export const useDifyStore = defineStore('difySurface', {
     },
     async importFileToSelectedDataset(file: FileAsset, options: KnowledgeImportOptions = {}) {
       const ingestionRequestId = ++this.ingestionRequestId
-      const isCurrentIngestion = () => this.ingestionRequestId === ingestionRequestId
       const dataset = this.selectedDataset
       if (!dataset) {
         return
       }
+      const isCurrentIngestion = () => this.ingestionRequestId === ingestionRequestId
+        && this.selectedDatasetId === dataset.id
       const sourceName = file.name
       const importKey = knowledgeImportKey(dataset.id, file, options)
       const hasPendingOperation = this.pendingKnowledgeImportKey === importKey
@@ -259,51 +260,51 @@ export const useDifyStore = defineStore('difySurface', {
       const idempotencyKey = hasPendingOperation
         ? this.pendingKnowledgeImportIdempotencyKey
         : newOperationKey('knowledge-document')
+      const ownsPendingImport = () => this.pendingKnowledgeImportKey === importKey
+        && this.pendingKnowledgeImportIdempotencyKey === idempotencyKey
       let documentId = this.pendingKnowledgeDocumentId
       let documentReady = false
-      try {
-        if (!resumeAfterPersistence) {
-          this.pendingKnowledgeImportKey = importKey
-          this.pendingKnowledgeImportIdempotencyKey = idempotencyKey
-          this.pendingKnowledgeImportPersisted = false
-          const document = await difyApi.enqueueKnowledgeDocument(dataset.id, {
-            idempotencyKey,
-            sourceName,
-            sourceType: file.source,
-            fileId: file.backendFileId ?? file.id,
-            mode: options.mode ?? 'general',
-            chunkSize: options.chunkSize,
-            overlap: options.overlap,
-            delimiter: options.delimiter,
-            cleanSpaces: options.cleanSpaces,
-            cleanUrls: options.cleanUrls,
-          })
-          documentId = document.id
-          this.pendingKnowledgeDocumentId = documentId
-          documentReady = document.status === 'ready'
-          this.pendingKnowledgeImportPersisted = true
-        }
-        if (!documentReady) {
-          await this.waitForKnowledgeDocument(dataset.id, documentId)
-        }
-        if (!isCurrentIngestion()) {
-          return
-        }
-        await this.refreshDatasets()
-        await this.refreshDatasetContent(dataset.id)
-        await this.runRetrievalTest(sourceName)
-        this.pendingKnowledgeImportKey = ''
-        this.pendingKnowledgeImportIdempotencyKey = ''
+      if (!resumeAfterPersistence) {
+        this.pendingKnowledgeImportKey = importKey
+        this.pendingKnowledgeImportIdempotencyKey = idempotencyKey
         this.pendingKnowledgeImportPersisted = false
-        this.pendingKnowledgeDocumentId = ''
-      } catch (error) {
-        if (!resumeAfterPersistence && this.pendingKnowledgeImportKey !== importKey) {
-          this.pendingKnowledgeImportKey = ''
-          this.pendingKnowledgeImportPersisted = false
-          this.pendingKnowledgeDocumentId = ''
-        }
-        throw error
+        const document = await difyApi.enqueueKnowledgeDocument(dataset.id, {
+          idempotencyKey,
+          sourceName,
+          sourceType: file.source,
+          fileId: file.backendFileId ?? file.id,
+          mode: options.mode ?? 'general',
+          chunkSize: options.chunkSize,
+          overlap: options.overlap,
+          delimiter: options.delimiter,
+          cleanSpaces: options.cleanSpaces,
+          cleanUrls: options.cleanUrls,
+        })
+        // The request is already submitted. Keep its receipt for a retry only if
+        // this operation still owns the pending slot, and do not follow another view.
+        if (!ownsPendingImport()) return
+        documentId = document.id
+        this.pendingKnowledgeDocumentId = documentId
+        documentReady = document.status === 'ready'
+        this.pendingKnowledgeImportPersisted = true
       }
+      if (!isCurrentIngestion()) return
+      if (!documentReady) {
+        await this.waitForKnowledgeDocument(dataset.id, documentId)
+      }
+      if (!isCurrentIngestion()) {
+        return
+      }
+      await this.refreshDatasets()
+      if (!isCurrentIngestion()) return
+      await this.refreshDatasetContent(dataset.id)
+      if (!isCurrentIngestion()) return
+      await this.runRetrievalTest(sourceName)
+      if (!isCurrentIngestion()) return
+      this.pendingKnowledgeImportKey = ''
+      this.pendingKnowledgeImportIdempotencyKey = ''
+      this.pendingKnowledgeImportPersisted = false
+      this.pendingKnowledgeDocumentId = ''
     },
     async createDatasetFromWizard(input: CreateKnowledgeDatasetInput = {}) {
       const ingestionRequestId = ++this.ingestionRequestId
