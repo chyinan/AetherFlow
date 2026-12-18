@@ -25,7 +25,8 @@ const { t } = useI18n({ useScope: 'local', messages: nodeConnectionMessages })
 const connectionStore = useNodeConnectionStore()
 const { connections, loading, ready, loadError, pendingSave, saveOutcome } = storeToRefs(connectionStore)
 const listError = computed(() => loadError.value ? errorMessage(loadError.value) : '')
-const selectedProbe = ref<NodeConnectionProbe | null>(null)
+const selectedDiagnostic = ref<{ result: NodeConnectionProbe; provider?: ImageConnectionProvider } | null>(null)
+const selectedProbe = computed(() => selectedDiagnostic.value?.result ?? null)
 const selectedError = ref('')
 const probing = ref(false)
 const refreshBusy = computed(() => probing.value || loading.value)
@@ -81,7 +82,12 @@ const selectedTarget = computed(() => JSON.stringify([selectedConnection.value?.
 const missingConnection = computed(() => ready.value && Boolean(connectionId.value) && !selectedConnection.value)
 const confirmedConnectionProvider = computed(() => ready.value && connectionId.value ? selectedConnection.value?.provider : undefined)
 const providerMismatch = computed(() => Boolean(confirmedConnectionProvider.value && confirmedConnectionProvider.value !== provider.value))
-const modelCatalogProbe = computed(() => providerMismatch.value ? null : selectedProbe.value)
+const modelCatalogProbe = computed(() => {
+  const diagnostic = selectedDiagnostic.value
+  // 其他节点刷新共享目录时，Provider 差异可能暂时未确认；旧探测仍只属于它实际探测的服务。
+  if (!diagnostic || providerMismatch.value || (diagnostic.provider && diagnostic.provider !== provider.value)) return null
+  return diagnostic.result
+})
 const selectedKey = computed(() => JSON.stringify([props.nodeId, props.nodeType, effectiveId.value, provider.value, props.config.checkpoint, props.config.mode, workflowNodeTypes.value]))
 const modelFields = computed<Array<{ key: string; catalog: ImageCatalog }>>(() => props.nodeType === 'UPSCALE'
   ? (importedApi.value ? [] : [{ key: 'upscaler', catalog: 'upscalers' }])
@@ -92,7 +98,7 @@ const loras = computed(() => Array.isArray(props.config.lora) ? props.config.lor
 const invalidLora = computed(() => props.config.lora != null && !Array.isArray(props.config.lora))
 const externalChecklistFields = new Set(['mode', 'workflow', 'workflowJson'])
 const probeCatalogs: ImageCatalog[] = ['checkpoints', 'vaes', 'loras', 'samplers', 'schedulers', 'upscalers']
-const checklist = computed(() => buildNodeConnectionChecklist({ provider: provider.value, nodeType: props.nodeType, config: props.config, probe: selectedProbe.value, connectionProvider: confirmedConnectionProvider.value }))
+const checklist = computed(() => buildNodeConnectionChecklist({ provider: provider.value, nodeType: props.nodeType, config: props.config, probe: modelCatalogProbe.value, connectionProvider: confirmedConnectionProvider.value }))
 const formChecklist = computed(() => buildNodeConnectionChecklist({
   provider: form.provider, nodeType: props.nodeType, config: { ...props.config, connectionId: editingId.value || 'new-connection' }, probe: formProbe.value,
 }))
@@ -164,7 +170,7 @@ function finishSelectedProbe() {
 function cancelSelectedProbe() {
   waitingForCatalog = false
   selectedSequence += 1
-  selectedProbe.value = null
+  selectedDiagnostic.value = null
   selectedError.value = ''
   selectedCancelled.value = true
   finishSelectedProbe()
@@ -291,7 +297,8 @@ async function refreshSelected() {
   const sequence = ++selectedSequence
   const key = selectedKey.value
   const target = selectedTarget.value
-  selectedProbe.value = null
+  const testedProvider = selectedConnection.value?.provider
+  selectedDiagnostic.value = null
   selectedError.value = ''
   selectedCancelled.value = false
   waitingForCatalog = !ready.value || missingConnection.value
@@ -306,7 +313,7 @@ async function refreshSelected() {
     const result = workflowNodeTypes.value.length && !providerMismatch.value
       ? await probeSavedNodeConnection(effectiveId.value, undefined, undefined, workflowNodeTypes.value)
       : await probeSavedNodeConnection(effectiveId.value, props.nodeType, checkpoint || undefined)
-    if (isCurrent()) selectedProbe.value = result
+    if (isCurrent()) selectedDiagnostic.value = { result, provider: testedProvider }
   } catch (cause) {
     if (isCurrent()) selectedError.value = errorMessage(cause)
   } finally {
@@ -331,7 +338,7 @@ function refreshChangedTarget() {
 function loadConnections(shared = false) {
   waitingForCatalog = true
   selectedSequence += 1
-  selectedProbe.value = null
+  selectedDiagnostic.value = null
   selectedError.value = ''
   selectedCancelled.value = false
   probing.value = false
@@ -453,7 +460,7 @@ onBeforeUnmount(() => { alive = false; selectedSequence += 1; close(false) })
         <p v-for="warning in selectedProbe.warnings" :key="warning" class="text-status-warning">{{ warning }}</p>
       </template>
     </div>
-    <section v-if="selectedProbe || providerMismatch" ref="checklistRoot" data-testid="connection-checklist" class="space-y-3 rounded-lg border border-app-border bg-white p-3" :aria-labelledby="fieldId('checklist-title')">
+    <section v-if="modelCatalogProbe || providerMismatch" ref="checklistRoot" data-testid="connection-checklist" class="space-y-3 rounded-lg border border-app-border bg-white p-3" :aria-labelledby="fieldId('checklist-title')">
       <h3 :id="fieldId('checklist-title')" class="text-sm font-semibold text-text-primary">{{ t('checklistTitle') }}</h3>
       <p class="text-xs leading-5 text-text-muted">{{ t('checklistScope') }}</p>
       <p v-if="!checklist.length" data-testid="checklist-clear" role="status" class="text-xs text-status-success">{{ t('checklistClear') }}</p>
