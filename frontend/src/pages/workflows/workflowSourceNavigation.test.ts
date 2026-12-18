@@ -5,11 +5,12 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n'
+import { mapBackendDefinitionGraph } from '@/services/api/workflowApi'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import { useUiStore } from '@/stores/uiStore'
 import type { WorkflowDefinition, WorkflowGraphNode } from '@/types/workflow'
 import WorkflowPage from './WorkflowPage.vue'
-const api = vi.hoisted(() => ({ getWorkflow: vi.fn(), saveWorkflow: vi.fn(), getRun: vi.fn(), getLogs: vi.fn(), focus: vi.fn() }))
+const api = vi.hoisted(() => ({ getWorkflow: vi.fn(), saveWorkflow: vi.fn(), listWorkflowTemplates: vi.fn(), getRun: vi.fn(), getLogs: vi.fn(), focus: vi.fn() }))
 vi.mock('@/services/api/workflowApi', async original => ({ ...await original<typeof import('@/services/api/workflowApi')>(), workflowApi: api }))
 vi.mock('@/services/api/runApi', () => ({ runApi: api }))
 vi.mock('@/stores/runStore', () => ({ useRunStore: () => ({ currentRun: null, logs: [], loadRuns: vi.fn(), selectRunForWorkflow: vi.fn(), subscribeCurrentRun: vi.fn(), clearCurrentRun: vi.fn() }) }))
@@ -74,4 +75,49 @@ describe('失败运行到编辑器闭环', () => {
   expect(api.getWorkflow).toHaveBeenCalledTimes(1)
   expect(view.get('[data-action="return-source-run"]').attributes('href')).toBe('/runs/run-9?page=4')
  })
+})
+
+it('turns a preset into an independent draft without carrying the prior run URL through save and re-entry', async () => {
+ const template: WorkflowDefinition = {
+   id: 'template-1', name: 'Text summary', description: 'Generate a concise summary from a prompt.',
+   ...mapBackendDefinitionGraph([
+     { nodeId: 'start', nodeType: 'START', displayName: 'Start', config: { nextNodes: ['llm'] } },
+     { nodeId: 'llm', nodeType: 'LLM', displayName: 'Generate summary', config: { nextNodes: ['end'], promptVariable: 'prompt' } },
+     { nodeId: 'end', nodeType: 'END', displayName: 'Complete', config: {} },
+   ]),
+ }
+ api.listWorkflowTemplates.mockResolvedValue([template])
+ api.saveWorkflow.mockImplementationOnce(async (value: WorkflowDefinition) => ({ ...value, id: '502', backendDefinitionId: 502, backendVersion: 1 }))
+ api.getWorkflow.mockImplementation(async (id: string) => id === '502'
+   ? { ...template, id, backendDefinitionId: 502, backendVersion: 1 }
+   : definition(id))
+ const { store, router, view } = await setup('/workflows/201?nodeId=node-summary-4&sourceRunId=run-9&runReturnLocation=%2Fruns%2Frun-9%3Fpage%3D4#node-summary-4')
+ expect(view.get('[data-testid="run-node-recovery"]').text()).toContain('本次模型调用失败')
+ api.getRun.mockClear()
+ await view.get('[data-action="workflow-templates"]').trigger('click')
+ await flushPromises()
+ const picker = view.get('[aria-labelledby="workflow-template-title"]')
+ await picker.findAll('button').find(button => button.text().includes('Text summary'))!.trigger('click')
+ await flushPromises()
+ expect(store.workflowId).toBe('new')
+ expect(store.backendDefinitionId).toBeNull()
+ expect.soft(view.find('[data-testid="run-node-recovery"]').exists()).toBe(false)
+ expect.soft(api.getRun).not.toHaveBeenCalled()
+ const save = view.findAll('button').find(b => b.text() === i18n.global.t('workflow.saveWorkflow'))!
+ await save.trigger('click'); await flushPromises()
+ expect.soft(router.currentRoute.value.fullPath).toBe('/workflows/502')
+ expect.soft(view.find('[data-testid="run-node-recovery"]').exists()).toBe(false)
+ expect(store.workflowName).toBe('Text summary')
+ expect(store.workflowDescription).toBe('Generate a concise summary from a prompt.')
+ expect(api.saveWorkflow).toHaveBeenCalledOnce()
+ expect(api.saveWorkflow.mock.calls[0]?.[0]).toMatchObject({ id: 'new', name: 'Text summary', description: 'Generate a concise summary from a prompt.' })
+ // Reopen the actual copied address, then revisit the original valid recovery link.
+ const savedLocation = router.currentRoute.value.fullPath
+ await router.push('/runs/run-9'); await flushPromises()
+ await router.push(savedLocation); await flushPromises()
+ expect.soft(view.find('[data-testid="run-node-recovery"]').exists()).toBe(false)
+ expect(store.workflowId).toBe('502')
+ expect(store.workflowDescription).toBe('Generate a concise summary from a prompt.')
+ await router.push('/workflows/201?nodeId=node-summary-4&sourceRunId=run-9'); await flushPromises()
+ expect(view.get('[data-testid="run-node-recovery"]').text()).toContain('本次模型调用失败')
 })

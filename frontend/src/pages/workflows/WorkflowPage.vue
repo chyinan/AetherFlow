@@ -220,6 +220,14 @@ watch(() => route.fullPath, (to, from) => {
 const copyingWorkflow = ref(false)
 watch(() => workflowStore.workflowId, () => { copyOpenRecovery.value = null }, { flush: 'sync' })
 const showingWorkflowTemplates = ref(false)
+const routeWorkflowSource = computed(() => {
+  const sourceRun = routeQueryString(route.query.sourceRunId)
+  const node = routeQueryString(route.query.nodeId)
+  return sourceRun || node ? JSON.stringify([route.path, sourceRun, node]) : null
+})
+const detachedTemplateSource = ref<string | null>(null)
+const showWorkflowSource = computed(() => routeWorkflowSource.value !== null
+  && routeWorkflowSource.value !== detachedTemplateSource.value)
 const workflowTemplateLoadFeedback = ref<{ status: 'retrying' } | { status: 'failed'; details: string } | null>(null)
 const workflowTemplateLoadErrorId = useId()
 const workflowTemplateLoadError = computed(() => workflowTemplateLoadFeedback.value?.status === 'failed'
@@ -1087,6 +1095,7 @@ watch(
   async ([workflowId]) => {
     // 保存或 Run 仅规范化当前画布地址时，不能重新加载覆盖较新的编辑。
     if (activeRunStart?.canonicalRoute === route.fullPath || ownsSaveNavigation(route.fullPath)) return
+    detachedTemplateSource.value = null
     copilotModelPreference.value = ''
     copilotComposerDraft.value = ''
     workflowLoadRetry.value = null
@@ -1114,12 +1123,14 @@ async function canonicalizeToolbarSave(receipt: ToolbarSaveReceipt, markReady?: 
     markReady?.()
     return
   }
+  const sourceWasReplaced = detachedTemplateSource.value !== null
+    && detachedTemplateSource.value === routeWorkflowSource.value
   const canonicalRoute = {
     path: `/workflows/${workflowId}`,
-    ...(route.hash ? { hash: route.hash } : {}),
+    ...(route.hash && !sourceWasReplaced ? { hash: route.hash } : {}),
     query: {
       ...(projectId ? { projectId } : {}),
-      ...(route.query.sourceRunId || route.query.nodeId ? {
+      ...(showWorkflowSource.value ? {
         sourceRunId: route.query.sourceRunId,
         nodeId: route.query.nodeId,
         runReturnLocation: route.query.runReturnLocation,
@@ -1312,6 +1323,8 @@ function applyWorkflowTemplate(template: (typeof workflowStore.workflowTemplates
   }
   showComfyUiDraftReady.value = false
   workflowStore.useWorkflowTemplate(template)
+  // A preset starts an independent canvas, not a continuation of the previous run.
+  detachedTemplateSource.value = routeWorkflowSource.value
   copilotComposerDraft.value = ''
   runPromptValues.value = {}
   runPromptValidationActive.value = false
@@ -1816,7 +1829,7 @@ function handleCopilotCanvasEdit(request: CopilotWorkflowDraftApplyRequest) {
       <p v-if="runPromptInputError" :id="runPromptInputErrorId" data-run-input-error role="alert" class="text-sm text-status-error">{{ runPromptInputError }}</p>
     </section>
 
-    <div :inert="showingWorkflowTemplates || undefined" class="max-h-[45vh] overflow-y-auto"><RunNodeRecoveryBanner v-if="route.query.sourceRunId || route.query.nodeId" :workflow-id="workflowStore.workflowId" :definition-id="workflowStore.backendDefinitionId" :version="workflowStore.backendVersion" :nodes="workflowStore.nodes" :node-id="routeQueryString(route.query.nodeId)" :source-run-id="routeQueryString(route.query.sourceRunId)" :return-location="routeQueryString(route.query.runReturnLocation)" :interaction-revision="editorInteractionRevision" @auto-locate="locateSourceRunNode" @locate="locateSourceRunNode" /><WorkflowStarterGuide v-if="showStarterGuide && supportsStarterGuide" :id="starterGuideId" :nodes="workflowStore.nodes" :run="currentWorkflowRun" :busy="runButtonBusy || workflowStore.saving" @locate="locateStarterNode" @run="startGuidedRun" @results="openGuidedResults" @close="hideStarterGuide" /><WorkflowPreflight v-if="showPreflight" :id="preflightId" ref="preflightPanel" :issues="preflightIssues" @close="closePreflight" @locate="locatePreflightIssue" /></div>
+    <div :inert="showingWorkflowTemplates || undefined" class="max-h-[45vh] overflow-y-auto"><RunNodeRecoveryBanner v-if="showWorkflowSource" :workflow-id="workflowStore.workflowId" :definition-id="workflowStore.backendDefinitionId" :version="workflowStore.backendVersion" :nodes="workflowStore.nodes" :node-id="routeQueryString(route.query.nodeId)" :source-run-id="routeQueryString(route.query.sourceRunId)" :return-location="routeQueryString(route.query.runReturnLocation)" :interaction-revision="editorInteractionRevision" @auto-locate="locateSourceRunNode" @locate="locateSourceRunNode" /><WorkflowStarterGuide v-if="showStarterGuide && supportsStarterGuide" :id="starterGuideId" :nodes="workflowStore.nodes" :run="currentWorkflowRun" :busy="runButtonBusy || workflowStore.saving" @locate="locateStarterNode" @run="startGuidedRun" @results="openGuidedResults" @close="hideStarterGuide" /><WorkflowPreflight v-if="showPreflight" :id="preflightId" ref="preflightPanel" :issues="preflightIssues" @close="closePreflight" @locate="locatePreflightIssue" /></div>
     <div class="relative grid min-h-0 min-w-0 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_420px] lg:overflow-hidden">
       <div
         class="contents"
