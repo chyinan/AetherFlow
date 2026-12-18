@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // pattern: Imperative Shell
 import { Check, Hand, LoaderCircle, X, XCircle } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { toApiError } from '@/api/client/apiError'
@@ -36,29 +36,45 @@ const closeButton = ref<HTMLButtonElement | null>(null)
 const comment = ref('')
 const error = ref<string | null>(null)
 let generation = 0
+type DisplacedFocus = { action: HTMLButtonElement; fallback: HTMLButtonElement }
+let displacedFocus: DisplacedFocus | null = null
 
-const isSubmitting = computed(() => pendingHumanApprovalTargets.has(
+function forgetDisplacedFocus() {
+  displacedFocus = null
+}
+
+const pendingDecision = computed(() => pendingHumanApprovalTargets.get(
   humanApprovalTargetKey(props.request.instanceId, props.request.nodeId),
 ))
+const isSubmitting = computed(() => pendingDecision.value !== undefined)
+
+function recordFocusIntent(event: FocusEvent) {
+  if (displacedFocus && event.target !== displacedFocus.fallback) displacedFocus = null
+}
 
 // 决策按钮禁用前，把焦点交给仍可用的关闭按钮，并允许滚动使它可见。
 watch(isSubmitting, (submitting) => {
   if (!submitting || !panel.value) return
   const focused = document.activeElement
-  if (panel.value.contains(focused) && focused?.matches('[data-action="approve"], [data-action="reject"]')) {
-    closeButton.value?.focus()
+  const fallback = closeButton.value
+  if (fallback && focused instanceof HTMLButtonElement && panel.value.contains(focused)
+    && focused.matches('[data-action="approve"], [data-action="reject"]')) {
+    displacedFocus = { action: focused, fallback }
+    fallback.focus()
   }
 }, { flush: 'sync' })
 
 // 同一个弹窗可被下一审批复用，意见、等待和回执都必须属于原始目标。
 watch([() => String(props.request.instanceId), () => props.request.nodeId], () => {
   generation += 1
+  forgetDisplacedFocus()
   comment.value = ''
   error.value = null
 }, { flush: 'sync' })
 
 function close() {
   generation += 1
+  forgetDisplacedFocus()
   comment.value = ''
   error.value = null
   emit('close')
@@ -67,7 +83,7 @@ function close() {
 // 首次可见时，等 Teleport 挂载面板后再捕获和接管焦点。
 useModalFocus(computed(() => props.visible && panel.value !== null), panel, close)
 
-onBeforeUnmount(() => { generation += 1 })
+onBeforeUnmount(() => { generation += 1; forgetDisplacedFocus() })
 
 function errorMessage(value: unknown) {
   return toApiError(value, 'runtime').message
@@ -87,8 +103,10 @@ async function submit(approved: boolean) {
   const isCurrent = () => current === generation
     && String(props.request.instanceId) === String(target.instanceId)
     && props.request.nodeId === target.nodeId
-  pendingHumanApprovalTargets.add(targetKey)
+  forgetDisplacedFocus()
+  pendingHumanApprovalTargets.set(targetKey, approved ? 'approve' : 'reject')
   error.value = null
+  let retryFocus: DisplacedFocus | null = null
   try {
     const snapshot = await approveHumanNode(target.instanceId, target.nodeId, {
       approved,
@@ -101,9 +119,19 @@ async function submit(approved: boolean) {
     // run and target before reconciling state.
     void onCompleted({ approved, snapshot }, target)
   } catch (cause) {
-    if (isCurrent()) error.value = errorMessage(cause)
+    if (isCurrent()) {
+      error.value = errorMessage(cause)
+      retryFocus = displacedFocus
+    }
   } finally {
     pendingHumanApprovalTargets.delete(targetKey)
+  }
+  if (!retryFocus) return
+  await nextTick()
+  // 只修复被提交暂时挪到「关闭」的焦点，不抢回用户后来选择的焦点。
+  if (isCurrent() && props.visible && !isSubmitting.value && displacedFocus === retryFocus
+    && document.activeElement === retryFocus.fallback && panel.value?.contains(retryFocus.action)) {
+    retryFocus.action.focus()
   }
 }
 </script>
@@ -122,6 +150,7 @@ async function submit(approved: boolean) {
         aria-modal="true"
         aria-labelledby="human-approval-title"
         tabindex="-1"
+        @focusin="recordFocusIntent"
       >
         <header class="flex items-start justify-between gap-4 border-b border-app-border px-5 py-4">
           <div class="flex min-w-0 items-start gap-3">
@@ -185,8 +214,9 @@ async function submit(approved: boolean) {
             :disabled="isSubmitting"
             @click="submit(false)"
           >
-            <XCircle class="h-4 w-4" />
-            {{ t('runs.approval.reject') }}
+            <LoaderCircle v-if="pendingDecision === 'reject'" class="h-4 w-4 animate-spin" />
+            <XCircle v-else class="h-4 w-4" />
+            {{ t(pendingDecision === 'reject' ? 'runs.approval.submittingReject' : 'runs.approval.reject') }}
           </button>
           <button
             type="button"
@@ -195,9 +225,9 @@ async function submit(approved: boolean) {
             :disabled="isSubmitting"
             @click="submit(true)"
           >
-            <LoaderCircle v-if="isSubmitting" class="h-4 w-4 animate-spin" />
+            <LoaderCircle v-if="pendingDecision === 'approve'" class="h-4 w-4 animate-spin" />
             <Check v-else class="h-4 w-4" />
-            {{ isSubmitting ? t('runs.approval.submitting') : t('runs.approval.approve') }}
+            {{ t(pendingDecision === 'approve' ? 'runs.approval.submittingApprove' : 'runs.approval.approve') }}
           </button>
         </footer>
       </section>

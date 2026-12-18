@@ -1009,7 +1009,8 @@ export const jaJP = {
       commentPlaceholder: '後続ノードと監査記録に残すメモ（任意）',
       reject: '拒否して続行',
       approve: '承認して続行',
-      submitting: '送信中',
+      submittingApprove: '承認を送信中',
+      submittingReject: '拒否を送信中',
     },
   },
   files: {
