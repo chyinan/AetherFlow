@@ -228,6 +228,50 @@ class PythonAiServiceApiTest(unittest.TestCase):
         self.assertIn("00:00:00,000 --> 00:00:01,000", body["srtContent"])
         self.assertNotIn("srtObjectKey", body)
 
+    def test_transcription_normalizes_language_at_the_model_boundary(self):
+        cases = [
+            ({}, None),
+            ({"language": None}, None),
+            ({"language": ""}, None),
+            ({"language": "\u3000 \u00a0"}, None),
+            ({"language": "auto"}, None),
+            ({"language": "\u3000AUTO\u00a0"}, None),
+            ({"language": " Auto "}, None),
+            ({"language": "ja"}, "ja"),
+            ({"language": " \tja\u00a0"}, "ja"),
+            ({"language": " JA "}, "ja"),
+            ({"language": "YUE"}, "yue"),
+            # Unsupported tags must not be mapped to another language or to autodetection.
+            ({"language": "en-US"}, "en-US"),
+            ({"language": "日本語"}, "日本語"),
+        ]
+        source = Path("synthetic-audio.wav")
+        with (
+            patch.dict("os.environ", {"ENABLE_WHISPER": "true"}, clear=False),
+            patch("app.main._whisper_model") as model,
+            patch("app.main._prepare_transcription_source", return_value=(source, source)),
+            patch("app.main._cleanup_materialized"),
+        ):
+            model.transcribe.return_value = (
+                [SimpleNamespace(start=0.0, end=1.0, text="hello")],
+                SimpleNamespace(duration=1.0),
+            )
+            for options, expected in cases:
+                with self.subTest(options=options):
+                    response = self.client.post(
+                        "/v1/transcriptions",
+                        json={
+                            "fileUrl": "https://example.invalid/synthetic-audio.wav",
+                            "prompt": " sample prompt ",
+                            **options,
+                        },
+                    )
+                    self.assertEqual(200, response.status_code)
+                    self.assertEqual("hello", response.json()["text"])
+                    model.transcribe.assert_called_with(
+                        str(source), language=expected, initial_prompt=" sample prompt "
+                    )
+
     def test_transcription_keeps_numeric_only_body_in_the_api_text(self):
         class FakeWhisperModel:
             def transcribe(self, *_args, **_kwargs):
