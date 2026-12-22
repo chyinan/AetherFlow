@@ -149,6 +149,7 @@ type CleanupAttempt = Pick<WorkflowCancellationCleanupStatus, 'status' | 'attemp
 const cancellationCleanupRetryError = ref<(CleanupAttempt & { message: string }) | null>(null)
 const retryingCancellationCleanupRunIds = ref(new Set<string>())
 const cancellationCleanupRegion = ref<HTMLElement | null>(null)
+const cancellationCleanupRetryButton = ref<HTMLButtonElement | null>(null)
 const cancellationCleanupManualRefresh = ref<symbol | null>(null)
 const refreshingCancellationCleanup = computed(() => cancellationCleanupManualRefresh.value !== null)
 let cancellationCleanupSelectionGeneration = 0
@@ -379,6 +380,22 @@ watch([
       }, 5_000)
     }
   }, { immediate: true, flush: 'sync' })
+
+watch([
+  () => selectedRun.value?.id,
+  () => selectedRun.value?.cancellationCleanup?.retryable,
+] as const, async ([runId, retryable], [previousRunId, wasRetryable]) => {
+  const button = cancellationCleanupRetryButton.value
+  if (!runId || runId !== previousRunId || !wasRetryable || retryable
+    || !button || document.activeElement !== button) return
+  const generation = cancellationCleanupSelectionGeneration
+  await nextTick()
+  if (active && generation === cancellationCleanupSelectionGeneration && selectedRun.value?.id === runId
+    && !selectedRun.value.cancellationCleanup?.retryable && !button.isConnected
+    && document.activeElement === document.body) {
+    cancellationCleanupRegion.value?.focus({ preventScroll: true })
+  }
+})
 
 const approvalDialogCandidate = computed<HumanApprovalRequestView | null>(() => {
   if (!selectedDetailReady.value) return null
@@ -881,8 +898,9 @@ watch(
                   v-else-if="runStore.currentRun.cancellationCleanup?.retryable"
                   type="button"
                   data-testid="retry-cancel-cleanup"
-                  class="mt-2 rounded border border-primary/30 px-3 py-1.5 text-xs font-medium text-primary disabled:opacity-50"
-                  :disabled="retryingCancellationCleanup"
+                  ref="cancellationCleanupRetryButton"
+                  class="mt-2 rounded border border-primary/30 px-3 py-1.5 text-xs font-medium text-primary aria-disabled:opacity-50"
+                  :aria-disabled="retryingCancellationCleanup || undefined"
                   @click="retryCancellationCleanup"
                 >{{ retryingCancellationCleanup ? t('runs.cleanupRetrying') : t('runs.cleanupRetry') }}</button>
               </section>
