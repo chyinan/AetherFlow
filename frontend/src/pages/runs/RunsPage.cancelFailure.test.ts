@@ -315,18 +315,18 @@ it('允许 B 清理重试与 A 并行，返回 A 时阻止同一运行的重复�
   cleanupRetryPendingsByInstance.set(101, aPending)
   await wrapper!.get('[data-testid="retry-cancel-cleanup"]').trigger('click')
   await flushPromises()
-  expect(button('runs.cleanupRetrying').attributes('disabled')).toBeDefined()
+  expect(button('runs.cleanupRetrying').attributes('aria-disabled')).toBe('true')
 
   cleanupStatus = { workflowInstanceId: 102, status: 'FAILED', attemptCount: 2, retryable: true }
   await router.push('/runs/run-102')
   await flushPromises()
-  expect(button('runs.cleanupRetry').attributes('disabled')).toBeUndefined()
+  expect(button('runs.cleanupRetry').attributes('aria-disabled')).toBeUndefined()
 
   const bPending = deferred<unknown>()
   cleanupRetryPendingsByInstance.set(102, bPending)
   await wrapper!.get('[data-testid="retry-cancel-cleanup"]').trigger('click')
   await flushPromises()
-  expect(button('runs.cleanupRetrying').attributes('disabled')).toBeDefined()
+  expect(button('runs.cleanupRetrying').attributes('aria-disabled')).toBe('true')
   expect(posts().map(request => request.url)).toEqual([
     '/workflow/runtime/instances/101/cancellation-cleanup/retry',
     '/workflow/runtime/instances/102/cancellation-cleanup/retry',
@@ -334,7 +334,7 @@ it('允许 B 清理重试与 A 并行，返回 A 时阻止同一运行的重复�
 
   await router.push('/runs/run-101')
   await flushPromises()
-  expect(button('runs.cleanupRetrying').attributes('disabled')).toBeDefined()
+  expect(button('runs.cleanupRetrying').attributes('aria-disabled')).toBe('true')
   await button('runs.cleanupRetrying').trigger('click')
   await flushPromises()
   expect(posts()).toHaveLength(2)
@@ -506,7 +506,7 @@ it('重开不在当前历史页的运行时，仍能读取缺失的清理状态'
   await flushPromises()
   const section = wrapper!.get('[data-testid="cancel-cleanup-status"]')
   expect(section.find('[role="alert"]').exists()).toBe(false)
-  expect(section.get('[data-testid="retry-cancel-cleanup"]').attributes('disabled')).toBeUndefined()
+  expect(section.get('[data-testid="retry-cancel-cleanup"]').attributes('aria-disabled')).toBeUndefined()
 })
 
 async function openCancelledRunWithUnknownCleanup() {
@@ -576,6 +576,63 @@ it.each([false, true])('刷新已返回权威清理状态时，移除旧操作�
   expect(document.activeElement).toBe(section.element)
   expect(section.find('[data-testid="retry-cancel-cleanup"]').exists()).toBe(retryable)
   expect(posts()).toHaveLength(0)
+})
+
+it.each(['COMPLETE', 'PROCESSING'] as const)('清理重试进入 %s 时，将仍在旧按钮上的焦点交接给清理区', async nextStatus => {
+  status = 'CANCELLED'
+  cleanupStatus = { workflowInstanceId: 101, status: 'FAILED', attemptCount: 1, retryable: true }
+  await setup(true)
+  const pending = deferred<unknown>()
+  cleanupRetryPendingsByInstance.set(101, pending)
+  const section = wrapper!.get('[data-testid="cancel-cleanup-status"]')
+  const retry = section.get<HTMLButtonElement>('[data-testid="retry-cancel-cleanup"]')
+  retry.element.focus()
+  await retry.trigger('click'); await flushPromises()
+  expect(retry.attributes('aria-disabled')).toBe('true')
+  expect(retry.element.disabled).toBe(false)
+  expect(document.activeElement).toBe(retry.element)
+  await retry.trigger('click')
+  expect(posts()).toHaveLength(1)
+  pending.resolve({ ...cleanupRetryStatus, status: nextStatus }); await flushPromises()
+  expect(retry.element.isConnected).toBe(false)
+  expect(document.activeElement).toBe(section.element)
+})
+
+it.each([false, true])('清理重试回执不会抢走用户移动的焦点（切换运行=%s）', async switchRun => {
+  status = 'CANCELLED'
+  cleanupStatus = { workflowInstanceId: 101, status: 'FAILED', attemptCount: 1, retryable: true }
+  const { router } = await setup(true)
+  const pending = deferred<unknown>()
+  cleanupRetryPendingsByInstance.set(101, pending)
+  const retry = wrapper!.get<HTMLButtonElement>('[data-testid="retry-cancel-cleanup"]')
+  retry.element.focus()
+  await retry.trigger('click'); await flushPromises()
+  if (switchRun) {
+    await router.push('/runs/run-102')
+    await flushPromises()
+  }
+  const target = button('runs.openWorkflow')
+  target.element.focus()
+  pending.resolve(cleanupRetryStatus); await flushPromises()
+  expect(document.activeElement).toBe(target.element)
+})
+
+it('清理重试请求失败时保留按钮焦点和原地重试入口', async () => {
+  status = 'CANCELLED'
+  cleanupStatus = { workflowInstanceId: 101, status: 'FAILED', attemptCount: 1, retryable: true }
+  await setup(true)
+  const pending = deferred<unknown>()
+  cleanupRetryPendingsByInstance.set(101, pending)
+  const section = wrapper!.get('[data-testid="cancel-cleanup-status"]')
+  const retry = section.get<HTMLButtonElement>('[data-testid="retry-cancel-cleanup"]')
+  retry.element.focus()
+  await retry.trigger('click'); await flushPromises()
+  pending.reject(failure(posts()[0]!, '重试接口暂时不可用')); await flushPromises()
+  expect(section.get('[role="alert"]').text()).toContain('重试接口暂时不可用')
+  expect(section.get('[data-testid="retry-cancel-cleanup"]').element).toBe(retry.element)
+  expect(retry.attributes('aria-disabled')).toBeUndefined()
+  expect(document.activeElement).toBe(retry.element)
+  expect(posts()).toHaveLength(1)
 })
 
 it('手动刷新清理状态结束时不会抢走用户后来移动的焦点', async () => {
@@ -677,7 +734,7 @@ it('外部任务清理的 POST 失败提示未确认重试，不冒充状态 GET
   expect(alert).toContain('未能确认任务清理重试请求。')
   expect(alert).toContain('重试接口暂时不可用')
   expect(alert).not.toContain(i18n.global.t('runs.cleanupLoadFailed'))
-  expect(section.get('[data-testid="retry-cancel-cleanup"]').attributes('disabled')).toBeUndefined()
+  expect(section.get('[data-testid="retry-cancel-cleanup"]').attributes('aria-disabled')).toBeUndefined()
   expect(cleanupReads()).toHaveLength(1)
 })
 
@@ -718,7 +775,7 @@ it('之后的自动读取也失败时，状态读取错误不覆盖手动重试�
     expect.stringContaining(`${i18n.global.t('runs.cleanupLoadFailed')} 状态读取接口暂时不可用`),
     expect.stringContaining('未能确认任务清理重试请求。 重试接口暂时不可用'),
   ]))
-  expect(section.get('[data-testid="retry-cancel-cleanup"]').attributes('disabled')).toBeUndefined()
+  expect(section.get('[data-testid="retry-cancel-cleanup"]').attributes('aria-disabled')).toBeUndefined()
   expect(posts()).toHaveLength(1)
 })
 
@@ -746,7 +803,7 @@ it('可以明确发起下一次重试，进入新回执后不复用旧提示', a
   await flushPromises()
   expect(posts()).toHaveLength(2)
   expect(section.text()).not.toContain('重试接口暂时不可用')
-  expect(section.get('[data-testid="retry-cancel-cleanup"]').attributes('disabled')).toBeDefined()
+  expect(section.get('[data-testid="retry-cancel-cleanup"]').attributes('aria-disabled')).toBe('true')
   nextRetry.resolve(cleanupRetryStatus)
   await flushPromises()
   expect(store.currentRun).toMatchObject({ backendStatus: 'CANCELLED', cancellationCleanup: { status: 'COMPLETE' } })
