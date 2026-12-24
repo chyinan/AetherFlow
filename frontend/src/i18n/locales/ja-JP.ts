@@ -384,6 +384,13 @@ export const jaJP = {
     workflowLoadWarning: 'ワークフロー一覧を一時的に取得できません。プロジェクトデータは表示できます。',
   },
   workflow: {
+    canvasControls: {
+      zoomIn: 'キャンバスを拡大',
+      zoomOut: 'キャンバスを縮小',
+      fitView: 'キャンバス全体を表示',
+      lock: 'キャンバスの編集をロック',
+      unlock: 'キャンバスの編集を解除',
+    },
     title: 'ワークフロー',
     mockWorkflow: 'バックエンドワークフロー',
     reset: 'リセット',
