@@ -391,7 +391,9 @@ export const difyApi = {
     const response = await getProviderLogs(50)
     return (response.logs ?? []).map((log, index): ConversationLog => {
       const estimatedCostUsd = logMetadataNumber(log, 'estimatedCostUsd')
-      const status = isRecoveredProviderFailover(log) ? 'warning' : log.level === 'error' ? 'failed' : 'success'
+      const status = isRecoveredProviderFailover(log)
+        ? 'warning'
+        : log.level === 'error' ? 'failed' : log.level === 'warn' ? 'warning' : 'success'
       return {
         id: stringOr(log.id, `ai-log-${index + 1}`),
         time: stringOr(log.time, stringOr(log.occurredAt, '-')),
