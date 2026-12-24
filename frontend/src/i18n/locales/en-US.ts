@@ -382,6 +382,13 @@ export const enUS = {
     workflowLoadWarning: 'The workflow list is temporarily unavailable; project data remains available.',
   },
   workflow: {
+    canvasControls: {
+      zoomIn: 'Zoom in',
+      zoomOut: 'Zoom out',
+      fitView: 'Fit view',
+      lock: 'Lock canvas editing',
+      unlock: 'Unlock canvas editing',
+    },
     title: 'Workflow',
     mockWorkflow: 'Backend workflow',
     reset: 'Reset',
