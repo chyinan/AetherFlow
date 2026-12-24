@@ -5,7 +5,7 @@ import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import { VueFlow, useVueFlow } from '@vue-flow/core'
 import type { Node } from '@vue-flow/core'
-import { Search } from 'lucide-vue-next'
+import { Lock, Maximize2, Minus, Plus, Search, Unlock } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -411,7 +411,13 @@ defineExpose({
       >
         <Background pattern-color="#94A3B8" :gap="24" :size="1" />
         <MiniMap pannable zoomable node-color="#2563EB" mask-color="rgba(248, 250, 252, 0.72)" />
-        <Controls />
+        <Controls class="[&_button:disabled_svg]:opacity-40">
+          <template #icon-zoom-in><Plus aria-hidden="true" /><span class="sr-only">{{ t('workflow.canvasControls.zoomIn') }}</span></template>
+          <template #icon-zoom-out><Minus aria-hidden="true" /><span class="sr-only">{{ t('workflow.canvasControls.zoomOut') }}</span></template>
+          <template #icon-fit-view><Maximize2 aria-hidden="true" /><span class="sr-only">{{ t('workflow.canvasControls.fitView') }}</span></template>
+          <template #icon-unlock><Unlock aria-hidden="true" /><span class="sr-only">{{ t('workflow.canvasControls.lock') }}</span></template>
+          <template #icon-lock><Lock aria-hidden="true" /><span class="sr-only">{{ t('workflow.canvasControls.unlock') }}</span></template>
+        </Controls>
 
         <template #node-workflow="nodeProps">
           <WorkflowNode
