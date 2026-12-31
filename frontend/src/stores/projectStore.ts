@@ -163,11 +163,15 @@ export const useProjectStore = defineStore('project', {
       return {
         workflowCount: workflows.length || project.workflowCount,
         activeRunCount: hasRuntimeRuns
-          ? runs.filter((run) => ['queued', 'running'].includes(run.status)).length
+          ? runs.filter((run) => run.backendStatus
+            ? ['PENDING', 'RUNNING', 'RETRYING', 'WAITING'].includes(run.backendStatus)
+            : ['queued', 'running', 'waiting'].includes(run.status)).length
           : project.activeRunCount,
         fileCount: hasRuntimeFiles ? files.length || project.fileCount : project.fileCount,
         queueDepth: hasRuntimeRuns
-          ? runs.filter((run) => ['queued', 'running'].includes(run.status)).length
+          ? runs.filter((run) => run.backendStatus
+            ? ['PENDING', 'RETRYING'].includes(run.backendStatus)
+            : run.status === 'queued').length
           : project.queueDepth,
         knowledgeCount,
         lastRunStatus: runs[0]?.status ?? project.lastRunStatus,
