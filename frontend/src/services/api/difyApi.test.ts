@@ -128,4 +128,47 @@ describe('monitoring API mappings', () => {
     expect(metrics.find((metric) => metric.id === 'provider-cost')).toMatchObject({ value: '$0.00042', tone: 'online' })
     expect(log).toMatchObject({ tokens: 150, cost: '$0.00042' })
   })
+
+  it.each(['RETRY', 'SKIP', 'CIRCUIT_SKIP', 'DEGRADED'])('keeps %s warnings out of successful conversation logs', async (eventType) => {
+    mocks.getProviderLogs.mockResolvedValue({
+      logs: [{ id: 'warn-1', provider: 'ollama', eventType, level: 'warn', message: 'provider warning' }],
+    })
+
+    const [log] = await difyApi.listConversationLogs()
+
+    expect(log).toMatchObject({ status: 'warning', reviewRequired: false })
+  })
+
+  it('counts only the completed request as successful after a retry', async () => {
+    mocks.getProviderLogs.mockResolvedValue({
+      logs: [
+        { id: 'retry-1', provider: 'ollama', eventType: 'RETRY', level: 'warn', message: 'retrying provider' },
+        { id: 'success-1', provider: 'ollama', eventType: 'SUCCESS', level: 'info', message: 'request completed' },
+      ],
+    })
+
+    const logs = await difyApi.listConversationLogs()
+
+    expect(logs.map((log) => log.status)).toEqual(['warning', 'success'])
+    expect(logs.filter((log) => log.status === 'success')).toHaveLength(1)
+    expect(logs.every((log) => !log.reviewRequired)).toBe(true)
+  })
+
+  it('keeps recovered failover as a warning and retains review for actual errors', async () => {
+    mocks.getProviderLogs.mockResolvedValue({
+      logs: [
+        { id: 'recovered-1', provider: 'backup', eventType: 'FAILOVER', level: 'error', message: 'fallback completed' },
+        { id: 'failed-1', provider: 'ollama', eventType: 'ERROR', level: 'error', errorMessage: 'request failed' },
+        { id: 'retry-error', provider: 'ollama', eventType: 'RETRY', level: 'error', errorMessage: 'retry failed' },
+        { id: 'failover-error', provider: 'backup', eventType: 'FAILOVER', level: 'error', errorMessage: 'fallback failed' },
+      ],
+    })
+
+    const logs = await difyApi.listConversationLogs()
+
+    expect(logs[0]).toMatchObject({ status: 'warning', reviewRequired: false })
+    expect(logs[1]).toMatchObject({ status: 'failed', reviewRequired: true, reviewReason: 'request failed' })
+    expect(logs[2]).toMatchObject({ status: 'failed', reviewRequired: true, reviewReason: 'retry failed' })
+    expect(logs[3]).toMatchObject({ status: 'failed', reviewRequired: true, reviewReason: 'fallback failed' })
+  })
 })
