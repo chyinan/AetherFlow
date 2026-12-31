@@ -388,6 +388,13 @@ export const zhCN = {
     workflowLoadWarning: '工作流列表暂时不可用，项目数据仍可查看。',
   },
   workflow: {
+    canvasControls: {
+      zoomIn: '放大画布',
+      zoomOut: '缩小画布',
+      fitView: '适应画布',
+      lock: '锁定画布编辑',
+      unlock: '解锁画布编辑',
+    },
     title: '工作流',
     mockWorkflow: '后端工作流',
     reset: '重置',
